@@ -144,7 +144,18 @@ class LLMClient:
 
         try:
             res = requests.post(endpoint, json=payload, timeout=120)
-            res.raise_for_status()
+            if res.status_code != 200:
+                err_msg = res.text
+                try:
+                    err_json = res.json()
+                    if "error" in err_json:
+                        err_msg = err_json["error"]
+                except Exception:
+                    pass
+                raise RuntimeError(
+                    f"Ollama trả về lỗi HTTP {res.status_code}: {err_msg}. "
+                    f"(Nếu lỗi 'model not found', vui lòng chạy: !ollama pull {self.model_name})"
+                )
             data = res.json()
             return data["message"]["content"]
         except requests.exceptions.ConnectionError:
