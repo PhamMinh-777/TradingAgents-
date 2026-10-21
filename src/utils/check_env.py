@@ -8,6 +8,9 @@ import os
 import sys
 from dotenv import load_dotenv
 
+from src.utils.config import load_config
+from src.utils.paths import ROOT_DIR
+
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -21,12 +24,23 @@ def check_environment() -> bool:
     Returns:
         bool: True nếu đủ các biến bắt buộc, False nếu thiếu.
     """
+    env_file = ROOT_DIR / ".env"
+    if env_file.exists():
+        load_dotenv(env_file)
     load_dotenv()
 
     # Kiểm tra VNSTOCK_API_KEY
     vnstock_key = os.getenv("VNSTOCK_API_KEY")
 
-    # Kiểm tra ít nhất một LLM provider
+    # Kiểm tra cấu hình provider từ config.yaml
+    cfg_provider = None
+    try:
+        cfg = load_config()
+        cfg_provider = cfg.get("llm", {}).get("provider", "ollama").lower()
+    except Exception:
+        pass
+
+    # Kiểm tra LLM provider keys
     anthropic_key = os.getenv("ANTHROPIC_API_KEY")
     gemini_key = os.getenv("GEMINI_API_KEY")
     openai_key = os.getenv("OPENAI_API_KEY")
@@ -45,7 +59,7 @@ def check_environment() -> bool:
         print("[✗] VNSTOCK_API_KEY: CHƯA THIẾT LẬP! Cần thêm vào .env")
         all_passed = False
 
-    # 2. LLM PROVIDER KEYS
+    # 2. LLM PROVIDER
     has_llm = False
     llm_found = []
     if anthropic_key and anthropic_key.strip():
@@ -57,11 +71,14 @@ def check_environment() -> bool:
     if openai_key and openai_key.strip():
         llm_found.append("OpenAI")
         has_llm = True
+    if cfg_provider == "ollama":
+        llm_found.append("Ollama (Local / GPU)")
+        has_llm = True
 
     if has_llm:
-        print(f"[✓] LLM API KEY: Đã thiết lập provider [{', '.join(llm_found)}] (ẩn giá trị bảo mật)")
+        print(f"[✓] LLM PROVIDER: Đã sẵn sàng [{', '.join(llm_found)}] (ẩn giá trị bảo mật)")
     else:
-        print("[✗] LLM API KEY: CHƯA THIẾT LẬP! Cần ít nhất một key (ANTHROPIC_API_KEY, GEMINI_API_KEY hoặc OPENAI_API_KEY)")
+        print("[✗] LLM PROVIDER: CHƯA THIẾT LẬP! Cần ít nhất một key (GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY) hoặc cấu hình Ollama")
         all_passed = False
 
     # 3. FIRECRAWL (Tùy chọn)
