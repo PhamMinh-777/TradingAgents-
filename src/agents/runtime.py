@@ -28,6 +28,7 @@ class LocalAgentLLM:
         cache_dir: Path | None = None,
         host: str = OLLAMA_HOST,
         llm_callable: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+        strict_runtime_version: bool = True,
     ) -> None:
         self.cfg = cfg or load_research_config()
         llm = self.cfg["llm"]
@@ -38,16 +39,23 @@ class LocalAgentLLM:
         self.cache_dir = Path(cache_dir) if cache_dir is not None else (ROOT_DIR / llm["cache_dir"] / "agents")
         self.host = host
         self._llm_callable = llm_callable
+        self.strict_runtime_version = strict_runtime_version
         self._verified_server = False
+        self._actual_runtime_version = llm["runtime_version"]
 
     def _verify_server(self, session: requests.Session, model: str) -> None:
         if self._verified_server or self._llm_callable is not None:
             return
         tags = session.get(self.host + "/api/tags", timeout=10).json()["models"]
-        if not any(m["name"] == model and m["digest"] == self.llm_cfg["model_digest"] for m in tags):
-            raise ValueError(f"Model version mismatch for {model} (expected digest {self.llm_cfg['model_digest']})")
+        if self.strict_runtime_version:
+            if not any(m["name"] == model and m["digest"] == self.llm_cfg["model_digest"] for m in tags):
+                raise ValueError(f"Model version mismatch for {model} (expected digest {self.llm_cfg['model_digest']})")
+        else:
+            if not any(m["name"] == model for m in tags):
+                raise ValueError(f"Model {model} not found on Ollama server; run `ollama pull {model}`")
         ver = session.get(self.host + "/api/version", timeout=10).json()["version"]
-        if ver != self.llm_cfg["runtime_version"]:
+        self._actual_runtime_version = ver
+        if self.strict_runtime_version and ver != self.llm_cfg["runtime_version"]:
             raise ValueError(f"Runtime version mismatch: got {ver}, expected {self.llm_cfg['runtime_version']}")
         self._verified_server = True
 
