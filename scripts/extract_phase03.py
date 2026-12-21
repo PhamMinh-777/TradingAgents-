@@ -41,14 +41,16 @@ def estimate(requests_list, out_tokens, rates=None):
                 pause=cost > load_research_config()["budget"]["single_batch_human_approval_threshold_vnd"])
 
 
-def run(path, *, as_of, candidates=False, limit=3, execute=False):
+def run(path, *, as_of, candidates=False, limit=3, execute=False, output=None, quiet=False):
     cfg = load_research_config()
     llm = cfg["llm"]
     _, cutoff = window(as_of)
-    if limit < 1 or llm["provider"] != "ollama" or llm["temperature"] != 0 or llm["paid_enabled"]:
-        raise ValueError("Positive limit and deterministic local mode required")
+    if (limit is not None and limit < 0) or llm["provider"] != "ollama" or llm["temperature"] != 0 or llm["paid_enabled"]:
+        raise ValueError("Non-negative limit and deterministic local mode required")
     col = "posted_at_candidate" if candidates else "published_at"
-    df = eligible(pd.read_parquet(path), col, as_of=cutoff).head(limit)
+    df = eligible(pd.read_parquet(path), col, as_of=cutoff)
+    if limit is not None and limit > 0:
+        df = df.head(limit)
     if df.empty:
         raise ValueError("No eligible evidence")
     prompt = yaml.safe_load((ROOT_DIR / "prompts/extraction_v1.yaml").read_text(encoding="utf-8-sig"))
@@ -100,17 +102,32 @@ def run(path, *, as_of, candidates=False, limit=3, execute=False):
             tmp.replace(file)
         reply = record["response"]
         status, fields = validate(reply.get("response"), text)
+        ticker_val = row.get("ticker")
+        if ticker_val is None and "tickers" in row:
+            tval = row.get("tickers")
+            ticker_val = ",".join(tval) if isinstance(tval, (list, tuple)) else (
+                ",".join(tval.tolist()) if hasattr(tval, "tolist") else str(tval or "")
+            )
         results.append(dict(source_id=str(row["news_id" if candidates else "source_id"]),
+                            ticker=str(ticker_val) if ticker_val is not None else "",
+                            title=str(row.get("title", "")),
                             evidence_time=row[col], status=status, cache_hit=hit, key=file.stem,
                             input_tokens=reply.get("prompt_eval_count"), output_tokens=reply.get("eval_count"),
                             latency_s=record["latency_s"], **fields))
-        print(results[-1], flush=True)
+        if not quiet:
+            print(results[-1], flush=True)
+        elif len(results) % 10 == 0 or len(results) == len(jobs):
+            print(f"[extract_phase03] {len(results)}/{len(jobs)} (cache_hit={hit}, status={status})", flush=True)
     table = pd.DataFrame(results)
     folder = ROOT_DIR / "outputs" / "tables" / "phase03"
     folder.mkdir(parents=True, exist_ok=True)
     name = ("candidate_titles" if candidates else "signals") + "_" + hashlib.sha256(
         (str(cutoff) + str([(r["source_id"], r["key"]) for r in results])).encode()).hexdigest()[:16]
     table.to_parquet(folder / (name + ".parquet"), index=False)
+    if output is not None:
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        table.to_parquet(out_path, index=False)
     counts = table.status.value_counts().reindex(
         ["valid", "invalid_schema", "malformed_json", "unsupported_span"], fill_value=0)
     pd.DataFrame({"count": counts, "fraction": counts / len(table)}).to_csv(folder / (name + ".csv"))
@@ -122,14 +139,17 @@ def run(path, *, as_of, candidates=False, limit=3, execute=False):
     with (folder / (name + ".jsonl")).open("a", encoding="utf8") as log:
         log.write(json.dumps(metrics) + "\n")
     print(name, counts.to_dict(), "cache_hits", int(table.cache_hit.sum()))
+    return table, metrics
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
     parser.add_argument("--as-of", required=True)
-    parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--limit", type=int, default=3, help="Max rows to process (0 = all eligible)")
     parser.add_argument("--candidates", action="store_true")
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--output", type=Path, default=None, help="Optional stable parquet output path")
+    parser.add_argument("--quiet", action="store_true", help="Print progress every 10 rows")
     args = parser.parse_args()
     run(**vars(args))

@@ -1,7 +1,7 @@
 # PROGRESS.md — Research Execution Checklist & Status
 
-> **Current Active Phase**: Phase 01 & Phase 02 (`train` + `validation`) completed (`test` 2026 locked per `DEC-009`). Ready for Phase 03 batch extraction & Phase 04 Multi-Agent implementation.
-> **Last Updated**: 2026-12-15
+> **Current Active Phase**: **December Milestone (`12/2026` — 50%) Completed**. Phases 00–04 completed on `train` + `validation` (`test` 2026 remains strictly locked per `DEC-009`), with Phase 05 end-to-end integration verified on real January 2025 validation traces (`28` decisions). Ready for full-year 2025 validation expansion and Phase 06 preparation upon human review.
+> **Last Updated**: 2026-12-21
 
 ---
 
@@ -12,9 +12,9 @@
 | **00** | Research Workspace Initialization & Governance | Foundation | **Completed** | **100%** |
 | **01** | Literature Review, Stock Universe Lock & Data Schema | `10/2026` (15%) | **Completed** (`DEC-001`, `DEC-008` accepted) | **100%** |
 | **02** | Multimodal Data Acquisition, Cleaning & Point-in-Time Alignment | `11/2026` (Part A) | **Completed (`train`+`val`)** (`test` locked per `DEC-009`) | **100% (Active Splits)** |
-| **03** | Quantitative Feature Engineering & LLM Structured Extraction | `11/2026` (35%) | `tau=0.015` & features verified on real data; batch LLM extraction pending | **75%** |
-| **04** | Multi-Agent Architecture & Controlled Synthesis Prototype | `12/2026` (50%) | Pending | 0% |
-| **05** | Market Regime Detection, Event Study & Risk Management | `01/2027` (70%) | Real `train` Regime & Event Study verified; awaits Phase 04 `votes.parquet` | **80%** |
+| **03** | Quantitative Feature Engineering & LLM Structured Extraction | `11/2026` (35%) | **Completed** (`tau=0.015` verified & locked; real 2025 extraction audit + resumable CLI ready) | **100%** |
+| **04** | Multi-Agent Architecture & Controlled Synthesis Prototype | `12/2026` (50%) | **Completed** (3 specialists + Coordinator/Judge + grounding + real Jan 2025 prototype & Phase 05 export) | **100%** |
+| **05** | Market Regime Detection, Event Study & Risk Management | `01/2027` (70%) | Real `train` AR/CAR artifacts & Jan 2025 validation traces (`28`) verified; full-year 2025 sweep & `DEC-010` sign-off pending | **90%** |
 | **06** | Leakage Audit, Out-of-Sample Backtest, Baselines & Ablation | `02/2027` (90%) | Pending | 0% |
 | **07** | Limitation Analysis & Faculty Defense Report Preparation | `03/2027` (95%) | Pending | 0% |
 | **08** | Faculty Defense, Committee Revisions & University Submission | `04–05/2027` (100% / X) | Pending | 0% |
@@ -58,15 +58,15 @@
 - [x] Run token/cost estimation (`DEC-004`), execute deterministic (`temperature=0.0`) disk-cached LLM extraction, and audit extraction quality.
 
 ### Phase 04 — Multi-Agent Architecture & Controlled Synthesis Prototype (`12/2026` — 50%)
-- [ ] Implement Technical Analysis Agent, Fundamental Analysis Agent, and News/Disclosure Agent in `src/agents/`.
-- [ ] Implement Controlled Coordinator / Judge Synthesis mechanism (referencing *TradingAgents*) with citation grounding checks.
-- [ ] Validate end-to-end 3-class prediction prototype on `train`/`validation` slices with unit and integration tests.
+- [x] Implement Technical Analysis Agent, Fundamental Analysis Agent, and News/Disclosure Agent in `src/agents/` (`context.py`, `schemas.py`, `runtime.py`, `orchestrator.py`) with versioned prompts in `prompts/agents/`.
+- [x] Implement Controlled Coordinator / Judge Synthesis mechanism (referencing *TradingAgents*) with verbatim `citation grounding` checks and auditable `SIDEWAYS` fallback.
+- [x] Validate end-to-end 3-class prediction prototype on real January 2025 `validation` slice (`28` decisions across all 7 HOSE banks, `112` cached LLM calls, `0 VND`) with offline unit & integration tests (`tests/test_phase04.py`, `74/74` total tests passing).
 
 ### Phase 05 — Market Regime Detection, Event Study & Risk Management (`01/2027` — 70%)
 - [x] Implement causal Market Regime Detection module (`src/regime/`, fit on `train` `VNINDEX`, filtered causally at `as_of`).
 - [x] Implement corporate-disclosure Event Study module (`src/eventstudy/`, abnormal returns & pre-`as_of` historical reaction priors).
 - [x] Implement historical risk gates and Coordinator interface.
-- [ ] Run real 2025 validation and produce empirical training AR/CAR artifacts.
+- [x] Run real January 2025 validation slice (`28` traces) and produce empirical training AR/CAR artifacts (`outputs/tables/phase05/{train_ar_car,excluded,train_summary}.csv`, `outputs/figures/train_event_car.png`); full 50-session 2025 sweep and `DEC-010` human confirmation remain for January 2027 gate.
 
 ### Phase 06 — Leakage Audit, Out-of-Sample Backtest, Baselines & Ablation (`02/2027` — 90%)
 - [ ] Run formal timestamp truncation & LLM parametric memory leakage audit (*Profit Mirage* protocol).

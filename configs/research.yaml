@@ -90,7 +90,7 @@ task:
   sideways_threshold_tau: 0.015                 # Candidate +-1.5% deadband (DEC-003, calibrate on train only)
   threshold_approval_status: "ACCEPTED"
   calibration_split: train
-  tau_verified: false
+  tau_verified: true
 
 trading:
   horizon_h: 5

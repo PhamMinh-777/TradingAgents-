@@ -108,3 +108,14 @@ Keep postedDate as a candidate only until timezone, disclosure evidence, revisio
 
 ### DEC-010 - Phase 05 integration defaults
 - PROPOSED for review, 2026-12-15. One-sided regime filter, normalized regime multipliers, category CAR context, weighted voting and risk thresholds in configs/research.yaml phase05 are engineering defaults only. No empirical tuning, execution changes or Phase 06 approval. Confirm the thresholds and interface after upstream data and specialist reports are available.
+
+
+### DEC-011 — Phase 04 Multi-Agent Architecture & Controlled Synthesis Prototype
+- **Date**: 2026-12-21 (Phase 04, approved via end-to-end December plan)
+- **Status**: `ACCEPTED`
+- **Context**: `BM02.docx` Section 5 & 9 require a Multi-Agent LLM prototype referencing *TradingAgents* (Technical, Fundamental, News/Disclosure specialists + controlled synthesis) for the `12/2026` (50%) milestone while staying within `DEC-004` (`0 VND` local Ollama `qwen2.5:3b`) and preserving `test` (`2026`) lock (`DEC-009`).
+- **Decision**:
+  1. Adopt a **1-round structured synthesis architecture**: 3 independent specialist LLM agents (`technical_analyst`, `fundamental_analyst`, `news_disclosure_analyst`) $\rightarrow$ 1 `coordinator_judge` producing `{trend_class, confidence, rationale, cited_evidence_ids, dissent_summary}`.
+  2. Enforce hard **verbatim `citation grounding`** against each `as_of` payload's `allowed_evidence_ids` whitelist; any `malformed_json`, `invalid_schema`, or `ungrounded_citation` is logged for Phase 07 limitation analysis and safely downgraded to `SIDEWAYS` (`confidence = 0.0`).
+  3. Export specialist reports directly into Phase 05's `data/processed/validation/votes.parquet` contract (`calendar.parquet`, `risk.parquet`) so Phase 05 executes without schema translation.
+  4. Lock `tau = 0.015` (`tau_verified: true` in `configs/research.yaml`) after verifying balanced `train` (`2020–2024`) outcomes (`UP: 3,159 / SIDEWAYS: 2,799 / DOWN: 2,522`).

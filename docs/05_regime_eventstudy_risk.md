@@ -50,3 +50,31 @@ After a successful real run the script writes train_ar_car.csv, excluded.csv, tr
 ## Review gate
 
 Verify source provenance, calendar completeness, Phase 04 report lineage and the proposed rule settings before interpreting a replay. Phase 05 remains open pending the real 2025 run. Await explicit human approval before Phase 06.
+
+
+---
+
+## 2026-12-21 | Real January 2025 Validation Run & Training Event Study Artifacts
+
+Following completion of the Phase 04 Multi-Agent prototype (`scripts/run_phase04.py`), `data/processed/validation/{votes,calendar,risk}.parquet` were generated for all 4 January 2025 five-session decision dates (`2025-01-02`, `2025-01-09`, `2025-01-16`, `2025-01-23`) across all 7 HOSE banks (`28` decisions). Running `.\.venv\Scripts\python.exe -X utf8 -m scripts.validate_phase05` succeeded with **zero errors**, producing:
+
+- `outputs/tables/phase05/train_ar_car.csv` (`33,429` AR/CAR session rows from `3,039` mature `train` disclosures)
+- `outputs/tables/phase05/excluded.csv` (`333` excluded disclosures: `297` insufficient estimation/event windows + `36` missing returns)
+- `outputs/tables/phase05/train_summary.csv` & `outputs/figures/train_event_car.png`
+- `outputs/tables/phase05/validation.jsonl` (`28` real 2025 decision traces)
+
+### Empirical Training Event Study Summary (`CAR[-5, +5]` at `offset = +5`, `train` `2020–2024`)
+
+| Event Type | Mean `AR(+5)` | Mean `CAR[-5, +5]` |
+| :--- | ---: | ---: |
+| `stock_dividend` | `-0.039%` | `+0.653%` |
+| `issuance` | `+0.091%` | `-0.164%` |
+| `other` | `-0.051%` | `-0.225%` |
+| `earnings` | `-0.053%` | `-0.290%` |
+| `cash_dividend` | `+0.024%` | `-0.341%` |
+| `agm_egm` | `-0.328%` | `-1.024%` |
+
+### January 2025 Validation Integration Summary (`n = 28`)
+- Causal `VNINDEX` regime detected across all 4 January 2025 dates: `sideways`, `volatile = False`.
+- Risk gates triggered `low_confidence` on `12/28` decisions (final distribution: `SIDEWAYS: 24`, `UP: 4`).
+- Diagnostic 1-month validation accuracy: `42.86%` (`12/28`) vs. `21.43%` (`6/28`) for uncalibrated raw Phase 04 coordinator output. Full-year 2025 validation remains runnable via `scripts/run_phase04.py` + `scripts/validate_phase05.py` without touching locked `test` (`2026`).
