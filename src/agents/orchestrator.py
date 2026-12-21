@@ -75,7 +75,7 @@ class MultiAgentPipeline:
             system_prompt=prompt_cfg["system"],
             user_payload=payload,
             json_schema=SpecialistReport.model_json_schema(),
-            num_predict=448,
+            num_predict=560,
         )
         status, parsed, ungrounded = validate_grounded_output(
             call["raw_text"], SpecialistReport, allowed_ids
@@ -118,6 +118,9 @@ class MultiAgentPipeline:
         news: pd.DataFrame,
         extracted_signals: pd.DataFrame | None = None,
         scaler_stats: dict[str, Any] | None = None,
+        vnindex: pd.DataFrame | None = None,
+        regime_context: dict[str, Any] | None = None,
+        event_priors: dict[str, Any] | None = None,
         lookback_days: int = 30,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """
@@ -132,7 +135,9 @@ class MultiAgentPipeline:
         if self.cfg["dates"]["splits"]["test"].get("locked", True) and cutoff >= test_start:
             raise ValueError("Held-out test split is locked; Phase 04 cannot run on test dates")
 
-        tech_payload, tech_ids = build_technical_context(ticker, cutoff, bars, sessions, scaler_stats)
+        tech_payload, tech_ids = build_technical_context(
+            ticker, cutoff, bars, sessions, scaler_stats=scaler_stats, vnindex=vnindex
+        )
         fund_payload, fund_ids = build_fundamental_context(ticker, cutoff, fundamentals)
         news_payload, news_ids = build_news_disclosure_context(
             ticker, cutoff, disclosures, news, extracted_signals=extracted_signals, lookback_days=lookback_days
@@ -150,7 +155,7 @@ class MultiAgentPipeline:
                 if eid not in combined_allowed_ids:
                     combined_allowed_ids.append(eid)
 
-        coord_payload = {
+        coord_payload: dict[str, Any] = {
             "ticker": ticker,
             "as_of": cutoff.isoformat(),
             "specialist_reports": {
@@ -158,6 +163,7 @@ class MultiAgentPipeline:
                     "label": specialists[role]["report"]["label"],
                     "confidence": specialists[role]["report"]["confidence"],
                     "rationale": specialists[role]["report"]["rationale"],
+                    "key_signals": specialists[role]["report"].get("key_signals", []),
                     "cited_evidence_ids": specialists[role]["report"]["cited_evidence_ids"],
                     "primary_event_type": specialists[role]["report"]["primary_event_type"],
                     "audit_status": specialists[role]["audit_status"],
@@ -166,6 +172,10 @@ class MultiAgentPipeline:
             },
             "allowed_evidence_ids": combined_allowed_ids,
         }
+        if regime_context is not None:
+            coord_payload["market_regime_vnindex"] = regime_context
+        if event_priors:
+            coord_payload["historical_event_study_priors"] = event_priors
         coord_prompt = self.prompts["coordinator_judge"]
         coord_call = self.llm.generate(
             role="coordinator_judge",
@@ -173,7 +183,7 @@ class MultiAgentPipeline:
             system_prompt=coord_prompt["system"],
             user_payload=coord_payload,
             json_schema=CoordinatorDecision.model_json_schema(),
-            num_predict=512,
+            num_predict=640,
         )
         coord_status, coord_parsed, coord_ungrounded = validate_grounded_output(
             coord_call["raw_text"], CoordinatorDecision, combined_allowed_ids
@@ -219,6 +229,7 @@ class MultiAgentPipeline:
             "rationale": final_decision["rationale"],
             "cited_evidence_ids": final_decision["cited_evidence_ids"],
             "dissent_summary": final_decision.get("dissent_summary", ""),
+            "key_risks": final_decision.get("key_risks", ""),
             "coordinator_audit_status": coord_status,
             "coordinator_fallback_used": coord_fallback,
             "coordinator_ungrounded_ids": coord_ungrounded,

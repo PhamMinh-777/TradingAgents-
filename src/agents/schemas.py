@@ -24,9 +24,10 @@ class SpecialistReport(BaseModel):
 
     label: TrendClass
     confidence: float = Field(ge=0.0, le=1.0)
-    rationale: str = Field(min_length=1, max_length=600)
+    rationale: str = Field(min_length=1, max_length=900)
     cited_evidence_ids: list[str] = Field(min_length=1, max_length=10)
     primary_event_type: EventType = "none"
+    key_signals: list[str] = Field(default_factory=list, max_length=5)
 
     @field_validator("rationale")
     @classmethod
@@ -52,9 +53,10 @@ class CoordinatorDecision(BaseModel):
 
     trend_class: TrendClass
     confidence: float = Field(ge=0.0, le=1.0)
-    rationale: str = Field(min_length=1, max_length=800)
+    rationale: str = Field(min_length=1, max_length=1000)
     cited_evidence_ids: list[str] = Field(min_length=1, max_length=15)
-    dissent_summary: str = Field(default="", max_length=400)
+    dissent_summary: str = Field(default="", max_length=500)
+    key_risks: str = Field(default="", max_length=400)
 
     @field_validator("rationale")
     @classmethod

@@ -1,4 +1,4 @@
-"""Strictly point-in-time (as_of) context builders for Phase 04 specialist agents."""
+"""Strictly point-in-time (as_of) context builders for Phase 04 specialist agents (v3 enriched)."""
 from __future__ import annotations
 
 from typing import Any
@@ -18,12 +18,31 @@ def _round_or_none(val: Any, digits: int = 4) -> float | None:
     return None if not np.isfinite(f) else round(f, digits)
 
 
+def _compute_rsi_14(closes: pd.Series) -> float | None:
+    if len(closes) < 15:
+        return None
+    delta = closes.diff().dropna()
+    if len(delta) < 14:
+        return None
+    gains = delta.clip(lower=0.0).rolling(14).mean()
+    losses = (-delta.clip(upper=0.0)).rolling(14).mean()
+    avg_gain = float(gains.iloc[-1])
+    avg_loss = float(losses.iloc[-1])
+    if not np.isfinite(avg_gain) or not np.isfinite(avg_loss):
+        return None
+    if avg_loss == 0:
+        return 100.0 if avg_gain > 0 else 50.0
+    rs = avg_gain / avg_loss
+    return round(100.0 - (100.0 / (1.0 + rs)), 2)
+
+
 def build_technical_context(
     ticker: str,
     as_of: str | pd.Timestamp,
     bars: pd.DataFrame,
     sessions: pd.DataFrame,
     scaler_stats: dict[str, Any] | None = None,
+    vnindex: pd.DataFrame | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Build point-in-time technical evidence packet for `ticker` at `as_of`."""
     _, cutoff = window(as_of)
@@ -57,11 +76,40 @@ def build_technical_context(
         latest_z = scaled.iloc[-1]
         z_scores = {f"z_{k}": _round_or_none(latest_z[k], 3) for k in FEATURES}
 
-    recent_bars = sub_bars.sort_values("trade_date").tail(5)
-    latest_bar = recent_bars.iloc[-1]
+    ordered_bars = sub_bars.sort_values("trade_date").reset_index(drop=True)
+    closes = ordered_bars["close"].astype(float)
+    latest_bar = ordered_bars.iloc[-1]
     latest_date = pd.Timestamp(latest_bar["trade_date"]).date().isoformat()
     ev_id = f"TECH:{ticker}:{latest_date}"
 
+    # Additional strictly causal technical metrics
+    rsi_14 = _compute_rsi_14(closes)
+    ma5 = float(closes.tail(5).mean()) if len(closes) >= 5 else None
+    ma20 = float(closes.tail(20).mean()) if len(closes) >= 20 else None
+    ma5_vs_ma20_pct = round(((ma5 / ma20) - 1.0) * 100.0, 2) if (ma5 and ma20 and ma20 > 0) else None
+
+    tail20 = closes.tail(20)
+    if len(tail20) >= 5 and float(tail20.max()) > float(tail20.min()):
+        pos_in_20d_range = round((float(closes.iloc[-1]) - float(tail20.min())) / (float(tail20.max()) - float(tail20.min())), 3)
+    else:
+        pos_in_20d_range = None
+
+    # Causal relative strength vs VNINDEX (strictly available_at <= cutoff)
+    rs_vni_5_pct = None
+    rs_vni_20_pct = None
+    if vnindex is not None and not vnindex.empty:
+        vni_sub = eligible(vnindex, "available_at", as_of=cutoff).sort_values("trade_date")
+        assert_no_future(vni_sub, as_of=cutoff, date_col="available_at")
+        if len(vni_sub) >= 6 and len(closes) >= 6:
+            stk_r5 = float(closes.iloc[-1] / closes.iloc[-6] - 1.0)
+            vni_r5 = float(vni_sub["close"].iloc[-1] / vni_sub["close"].iloc[-6] - 1.0)
+            rs_vni_5_pct = round((stk_r5 - vni_r5) * 100.0, 2)
+        if len(vni_sub) >= 21 and len(closes) >= 21:
+            stk_r20 = float(closes.iloc[-1] / closes.iloc[-21] - 1.0)
+            vni_r20 = float(vni_sub["close"].iloc[-1] / vni_sub["close"].iloc[-21] - 1.0)
+            rs_vni_20_pct = round((stk_r20 - vni_r20) * 100.0, 2)
+
+    recent_bars = ordered_bars.tail(5)
     recent_series = [
         {
             "trade_date": pd.Timestamp(r.trade_date).date().isoformat(),
@@ -75,14 +123,26 @@ def build_technical_context(
         "ticker": ticker,
         "as_of": cutoff.isoformat(),
         "latest_trade_date": latest_date,
-        "latest_close": _round_or_none(latest_bar["close"], 2),
+        "latest_close_kVND": _round_or_none(latest_bar["close"], 2),
         "latest_volume": int(latest_bar["volume"]) if pd.notna(latest_bar["volume"]) else 0,
         "indicators": {
-            "trend_20": _round_or_none(latest_feat["trend_20"], 4),
-            "momentum_5": _round_or_none(latest_feat["momentum_5"], 4),
-            "volatility_20": _round_or_none(latest_feat["volatility_20"], 4),
+            "trend_20_pct": _round_or_none(latest_feat["trend_20"] * 100 if pd.notna(latest_feat["trend_20"]) else None, 2),
+            "momentum_5_pct": _round_or_none(latest_feat["momentum_5"] * 100 if pd.notna(latest_feat["momentum_5"]) else None, 2),
+            "volatility_20_pct": _round_or_none(latest_feat["volatility_20"] * 100 if pd.notna(latest_feat["volatility_20"]) else None, 2),
             "volume_relative_20": _round_or_none(latest_feat["volume_relative_20"], 3),
+            "rsi_14": rsi_14,
+            "ma5_vs_ma20_pct": ma5_vs_ma20_pct,
+            "pos_in_20d_range_0_to_1": pos_in_20d_range,
+            "rel_strength_vs_vnindex_5d_pct": rs_vni_5_pct,
+            "rel_strength_vs_vnindex_20d_pct": rs_vni_20_pct,
             **z_scores,
+        },
+        "indicator_glossary_vi": {
+            "trend_20_pct": "% chênh lệch giá đóng cửa so với trung bình 20 phiên (dương = trên MA20)",
+            "momentum_5_pct": "% thay đổi giá trong 5 phiên gần nhất",
+            "rsi_14": "Chỉ báo sức mạnh tương đối 14 phiên (>70 quá mua, <30 quá bán, 45-55 trung tính)",
+            "ma5_vs_ma20_pct": "% chênh lệch MA5 so với MA20 (dương = xu hướng ngắn hạn tích cực)",
+            "rel_strength_vs_vnindex_5d_pct": "% lợi suất 5 phiên của cổ phiếu trừ VNINDEX (dương = mạnh hơn thị trường)",
         },
         "recent_5_sessions": recent_series,
         "allowed_evidence_ids": [ev_id],
@@ -95,7 +155,7 @@ def build_fundamental_context(
     as_of: str | pd.Timestamp,
     fundamentals: pd.DataFrame,
 ) -> tuple[dict[str, Any], list[str]]:
-    """Build point-in-time fundamental evidence packet strictly filtered by available_date <= as_of."""
+    """Build enriched point-in-time fundamental evidence packet strictly filtered by available_date <= as_of."""
     _, cutoff = window(as_of)
     sub = eligible(fundamentals[fundamentals["ticker"] == ticker], "available_date", as_of=cutoff)
     if sub.empty:
@@ -104,7 +164,7 @@ def build_fundamental_context(
             "ticker": ticker,
             "as_of": cutoff.isoformat(),
             "status": "no_available_filings",
-            "ratios": [],
+            "period_snapshots": [],
             "allowed_evidence_ids": [ev_id],
         }, [ev_id]
 
@@ -116,34 +176,69 @@ def build_fundamental_context(
             "ticker": ticker,
             "as_of": cutoff.isoformat(),
             "status": "no_complete_balance_ratios",
-            "ratios": [],
+            "period_snapshots": [],
             "allowed_evidence_ids": [ev_id],
         }, [ev_id]
 
-    ratios_df = ratios_df.sort_values(["period_end", "available_date"])
-    recent_periods = sorted(ratios_df["period_end"].unique())[-2:]
-    recent = ratios_df[ratios_df["period_end"].isin(recent_periods)]
+    # Build period-level snapshots combining balance-sheet & income-statement items (strictly quarterly where available)
+    q_sub = sub[sub["frequency"] == "quarter"].copy() if (sub["frequency"] == "quarter").any() else sub.copy()
+    q_sub["period_str"] = pd.to_datetime(q_sub["period_end"]).dt.strftime("%Y-%m-%d")
+    recent_periods = sorted(q_sub["period_str"].unique())[-2:]
 
-    ratio_records = []
+    snapshots: list[dict[str, Any]] = []
     allowed_ids: list[str] = []
-    for row in recent.itertuples():
-        period_str = str(row.period_end)[:10]
-        ev_id = f"FUND:{row.source_id}:{period_str}"
+    prev_vals: dict[str, float] = {}
+
+    for p_str in recent_periods:
+        grp = q_sub[q_sub["period_str"] == p_str].sort_values("available_date")
+        latest_items = grp.drop_duplicates("item_code", keep="last").set_index("item_code")["value"].to_dict()
+        src_id = str(grp["source_id"].iloc[-1])
+        avail_dt = pd.Timestamp(grp["available_date"].max()).isoformat()
+        ev_id = f"FUND:{src_id}:{p_str}"
         if ev_id not in allowed_ids:
             allowed_ids.append(ev_id)
-        ratio_records.append({
+
+        assets = latest_items.get("assets")
+        equity = latest_items.get("equity")
+        loans = latest_items.get("loans")
+        deposits = latest_items.get("customer_deposits")
+        net_profit = latest_items.get("isa20")
+        ppop = latest_items.get("isb40")
+        provision = latest_items.get("isb41")
+
+        snap: dict[str, Any] = {
             "evidence_id": ev_id,
-            "period_end": period_str,
-            "frequency": str(row.frequency),
-            "ratio": str(row.ratio),
-            "value": _round_or_none(row.value, 4),
-            "available_date": pd.Timestamp(row.available_date).isoformat(),
-        })
+            "period_end": p_str,
+            "available_date": avail_dt,
+            "equity_to_assets_pct": round((equity / assets) * 100.0, 2) if (equity and assets and assets > 0) else None,
+            "loan_to_deposit_pct": round((loans / deposits) * 100.0, 2) if (loans and deposits and deposits > 0) else None,
+            "roe_annualized_pct": round((net_profit * 4.0 / equity) * 100.0, 2) if (net_profit is not None and equity and equity > 0) else None,
+            "roa_annualized_pct": round((net_profit * 4.0 / assets) * 100.0, 2) if (net_profit is not None and assets and assets > 0) else None,
+            "provision_to_ppop_pct": round((abs(provision) / ppop) * 100.0, 2) if (provision is not None and ppop and ppop > 0) else None,
+        }
+        if prev_vals:
+            if loans and prev_vals.get("loans"):
+                snap["loan_growth_qoq_pct"] = round(((loans / prev_vals["loans"]) - 1.0) * 100.0, 2)
+            if deposits and prev_vals.get("deposits"):
+                snap["deposit_growth_qoq_pct"] = round(((deposits / prev_vals["deposits"]) - 1.0) * 100.0, 2)
+            if net_profit is not None and prev_vals.get("net_profit") and abs(prev_vals["net_profit"]) > 0:
+                snap["net_profit_qoq_pct"] = round(((net_profit / prev_vals["net_profit"]) - 1.0) * 100.0, 2)
+        prev_vals = {"loans": loans, "deposits": deposits, "net_profit": net_profit}
+        snapshots.append(snap)
 
     payload = {
         "ticker": ticker,
         "as_of": cutoff.isoformat(),
-        "latest_periods_ratios": ratio_records,
+        "period_snapshots": snapshots,
+        "metric_glossary_vi": {
+            "equity_to_assets_pct": "Tỷ lệ Vốn CSH / Tổng tài sản (%): đệm vốn ngân hàng (cao hơn = an toàn vốn tốt hơn)",
+            "loan_to_deposit_pct": "Tỷ lệ Cho vay / Tiền gửi khách hàng LDR (%): 75-95% cân đối; >100% áp lực thanh khoản cao",
+            "roe_annualized_pct": "ROE năm hóa (%): hiệu quả sinh lời trên vốn chủ sở hữu (>15% tốt)",
+            "roa_annualized_pct": "ROA năm hóa (%): hiệu quả sinh lời trên tổng tài sản",
+            "provision_to_ppop_pct": "Tỷ lệ Chi phí dự phòng / Lợi nhuận trước dự phòng (%): cao = áp lực chất lượng tài sản",
+            "loan_growth_qoq_pct": "Tăng trưởng dư nợ cho vay so với quý liền trước (%)",
+            "net_profit_qoq_pct": "Tăng trưởng lợi nhuận sau thuế so với quý liền trước (%)",
+        },
         "allowed_evidence_ids": allowed_ids,
     }
     return payload, allowed_ids

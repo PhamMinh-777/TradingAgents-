@@ -11,7 +11,9 @@ import pandas as pd
 from src.agents.orchestrator import MultiAgentPipeline
 from src.agents.schemas import SPECIALIST_AGENTS
 from src.data.phase02 import ZONE
+from src.eventstudy.market import priors as event_study_priors, study as event_study_run
 from src.features.pipeline import fit_scaler, targets, technical
+from src.regime.causal import Detector
 from src.utils.config import load_research_config
 from src.utils.paths import ROOT_DIR
 
@@ -96,6 +98,10 @@ def run_phase04(
     bars_val = pd.read_parquet(base / "validation" / "ohlcv_long.parquet")
     bars_all = pd.concat([bars_train, bars_val], ignore_index=True)
 
+    vni_train = pd.read_parquet(base / "train" / "vnindex.parquet")
+    vni_val = pd.read_parquet(base / "validation" / "vnindex.parquet")
+    vni_all = pd.concat([vni_train, vni_val], ignore_index=True)
+
     sess_train = pd.read_parquet(base / "train" / "sessions.parquet")
     sess_val = pd.read_parquet(base / "validation" / "sessions.parquet")
     sess_all = pd.concat([sess_train, sess_val], ignore_index=True)
@@ -105,8 +111,9 @@ def run_phase04(
         pd.read_parquet(base / "validation" / "fundamentals.parquet"),
     ], ignore_index=True)
 
+    disc_train = pd.read_parquet(base / "train" / "disclosures.parquet")
     disc_all = pd.concat([
-        pd.read_parquet(base / "train" / "disclosures.parquet"),
+        disc_train,
         pd.read_parquet(base / "validation" / "disclosures.parquet"),
     ], ignore_index=True)
 
@@ -116,6 +123,11 @@ def run_phase04(
     ], ignore_index=True)
 
     extracted_signals = _load_extracted_signals(root)
+
+    # Fit strictly causal train-only Regime Detector & Event Study table (cutoff <= 2024-12-31)
+    train_cutoff = cfg["dates"]["splits"]["train"]["end"] + "T23:59:59+07:00"
+    regime_detector = Detector.fit(vni_train, as_of=train_cutoff)
+    es_table, _ = event_study_run(vni_train, bars_train, disc_train, as_of=train_cutoff)
 
     # Fit / load train-only scaler (strictly <= 2024-12-31)
     scaler_path = root / "outputs" / "artifacts" / "phase03_train_scaler.json"
@@ -147,6 +159,17 @@ def run_phase04(
     total_steps = len(decision_dates) * len(selected_tickers)
     done = 0
     for dt in decision_dates:
+        reg_obs = regime_detector.observe(vni_all, as_of=dt)
+        reg_summary = {
+            "state": reg_obs["state"],
+            "volatile": bool(reg_obs["volatile"]),
+            "observed_at": reg_obs["observed_at"],
+        }
+        ev_priors_all = event_study_priors(es_table, as_of=dt)
+        ev_priors_compact = {
+            et: {"mean_car_5d_pct": round(float(info["mean_car"]) * 100.0, 2), "n_train_events": int(info["n"])}
+            for et, info in ev_priors_all.items()
+        }
         for ticker in selected_tickers:
             rec, votes = pipeline.decide(
                 ticker=ticker,
@@ -158,6 +181,9 @@ def run_phase04(
                 news=news_all,
                 extracted_signals=extracted_signals,
                 scaler_stats=scaler_stats,
+                vnindex=vni_all,
+                regime_context=reg_summary,
+                event_priors=ev_priors_compact,
             )
             decisions.append(rec)
             all_votes.extend(votes)
