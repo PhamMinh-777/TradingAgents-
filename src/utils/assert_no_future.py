@@ -24,17 +24,21 @@ def assert_no_future(
     if df is None or df.empty:
         return
 
-    as_of_ts = pd.to_datetime(as_of).normalize()
+    as_of_ts = pd.to_datetime(as_of)
 
     if date_col in df.columns:
-        dates = pd.to_datetime(df[date_col]).dt.normalize()
+        dates = pd.to_datetime(df[date_col])
     elif isinstance(df.index, pd.DatetimeIndex):
-        dates = df.index.normalize()
+        dates = df.index
     else:
         raise KeyError(
             f"Không tìm thấy cột '{date_col}' hoặc DatetimeIndex trong DataFrame để kiểm tra mốc thời gian."
         )
 
+    if pd.isna(as_of_ts) or pd.isna(dates).any():
+        raise ValueError("Missing decision or evidence timestamp")
+    if (getattr(dates.dtype, "tz", None) is None) != (as_of_ts.tz is None):
+        raise ValueError("Mixed naive and timezone-aware timestamps")
     future_mask = dates > as_of_ts
     future_count = int(future_mask.sum())
 

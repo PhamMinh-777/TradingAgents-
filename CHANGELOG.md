@@ -1,0 +1,71 @@
+# CHANGELOG.md — Project Change History
+
+All notable governance, configuration, data pipeline, and codebase changes to this research project are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+---
+
+## 2026-12-15 | Phase 01
+- Accepted DEC-001 and synchronized the brief and research configuration. Source approval tracked separately in DEC-008.
+- Added the nine-paper review, point-in-time contracts and offline vnstock 6.0.4 compatibility audit for five root modules.
+- Verified 39 offline tests. No production data, ingestion code or held-out evaluation changed.
+
+
+## [0.1.0] — 2026-12-14 — Phase 00: Research Workspace Initialization
+
+### Added
+- **`AGENTS.md`**: Mandatory instructions and scientific governance rules for AI agents (strict `BM02.docx` scope boundary, zero-fabrication policy, point-in-time & LLM cutoff leakage prevention, `2,600,000 VND` budget discipline, human approval gates).
+- **`PROJECT_BRIEF.md`**: Authoritative summary of research rationale, objectives, 5–10 HOSE stock scope, `[01/2020 – 09/2026]` data window and chronological splits, multi-agent + regime + event-study methodology, 9 core references, `10/2026 – 05/2027` schedule, and budget.
+- **`RESEARCH_PLAN.md`**: Detailed implementation roadmap across Phases 00–08 with deliverables, BM02 milestone mapping, and acceptance criteria.
+- **`PROGRESS.md`**: Phase-by-phase task checklist and execution tracker, including audit notes on pre-existing repository assets.
+- **`DECISIONS.md`**: Architectural decision log (`DEC-001` through `DEC-007`) capturing design rationale and explicit decisions awaiting human PI/Advisor sign-off.
+- **`CHANGELOG.md`**: Structured project change history.
+- **`configs/research.yaml`**: Comprehensive research configuration encoding all `BM02.docx` parameters, splits, leakage guards, target/horizon candidates, agent roles, evaluation metrics, and budget constraints.
+- **Directory Structure & Environment**:
+  - Initialized `configs/`, `docs/`, `scripts/`, `outputs/reports/`, and `outputs/artifacts/` alongside existing `src/`, `prompts/`, `tests/`, `data/`, `outputs/`, and `notebooks/`.
+  - Created and verified isolated local Python 3.13 virtual environment (`.venv`).
+
+### Changed
+- **`requirements.txt`**: Added `--extra-index-url https://vnstocks.com/api/packages` header so `vnstock>=5.0.0` installs cleanly in fresh local `.venv` and CI/Colab environments (`DEC-006`).
+- **`src/utils/paths.py` & `src/utils/config.py`**: Added non-breaking `RESEARCH_CONFIG_PATH` (`configs/research.yaml`) and `load_research_config()` helper while preserving full backward compatibility with `CONFIG_PATH` (`config/config.yaml`).
+- **`tests/test_utils.py`**: Added unit test verifying `configs/research.yaml` schema loading and strict chronological split integrity (`train < validation < test` covering `2020-01-01` to `2026-09-30`).
+- **`README.md`**: Expanded project documentation with `BM02.docx` alignment, repository layout, reproducible `.venv` and Colab setup instructions, governance documents index, and invariant leakage-prevention rules.
+
+---
+
+## [0.0.1] — Pre-Phase 00 Baseline (`2026-10-22` – `2026-11-01`)
+
+### Context (Existing Git Commits `a5d7998`..`08aad7c`)
+- Initial repository scaffold (`vn-llm-agents`) with `config/config.yaml`, `src/data/` (prices, fundamentals, events, news, disclosures), `src/llm/client.py` (Ollama/Gemini disk-cached client), `src/utils/` (`assert_no_future`, `check_env`, `config`, `logger`, `paths`, `seed`), `notebooks/00_setup.ipynb`, and 33 offline unit tests in `tests/`.
+
+## 2026-12-14
+- Merged vn-banking-llm-agents main in c2511b2, renamed five verification folders and isolated pytest discovery. Data and generated outputs excluded from the working tree import.
+
+## HOSE train inventory
+Added public disclosure collector, SHA-256 page inventory, quarantine, coverage audit, offline tests and docs/HOSE.md. Existing processed tables unchanged.
+
+## 2026-12-15 | Phase 02 staging (incomplete)
+- Removed the sample-news writer, invented event dates and copied adjusted prices. Added exact-time guard, quarterly Q4 correction, vnstock long mapping, CafeF paging, MinHash and HOSE detail checks.
+- Added scripts/phase02.py and scripts/phase02_coverage.py. The former stages candidates only. Events require reconciliation. No bulk collection or processed-data replacement.
+- Produced outputs/tables/hose_candidate_quality.csv, hose_candidate_coverage.csv, hose_quarantine.csv and outputs/figures/hose_candidate_coverage.png from the earlier train inventory.
+
+## 2026-12-15 | Phase 03
+- Recorded DEC-003/004. Added causal features, session labels, train-only scaler, strict extraction schema, Vietnamese prompt v1 and cached local CLI.
+- Audited three HOSE titles with one event classification error. Zero paid calls. Exact model cutoff remains unknown.
+
+## 2026-12-15 | Phase 05
+Added causal training quantiles, market-model event windows, mature priors, historical risk gates, Coordinator adapter, validation preflight and offline tests. Real validation blocked by missing partitions.
+
+
+## 2026-12-15 | Phase 02 Bug Fixes & Cross-Phase Contract Alignment
+- Fixed HOSE JSON reconciliation in `src/data/disclosures.py` (`code=null` & CMS `approvedDate` migration handling, `ACB` pre-`2020-12-09` guard, `event_type` mapping, offline snapshot staging `stage_from_hose_raw`).
+- Added `normalize_market_bars` and `promote_staged_tables` in `src/data/phase02.py` generating separated `ohlcv_long`, `vnindex`, and `sessions` tables compatible with Phase 03 and Phase 05 while keeping `test` locked.
+- Added `normalize_banking_statements` (`src/data/fundamentals.py`), `reconcile_events_with_disclosures` (`src/data/events.py`), `crawl_vietstock` + `merge_and_stage_news_frames` (`src/data/news.py`), `src/data/vnstock_compat.py`, and updated `scripts/phase02.py`.
+- Expanded `tests/test_phase02.py` with end-to-end Phase 02 -> Phase 03 & Phase 05 contract tests (`70/70` tests passing).
+
+
+## 2026-12-15 | Phase 02 Live Production Ingestion & Promotion (`train` 2020–2024 & `validation` 2025)
+- Recorded human approval of `DEC-008` in `DECISIONS.md` (`test` 2026 remains locked under `DEC-009`).
+- Collected live 2020–2025 HOSE disclosure inventory (`013dc360c42a4825b6a21de2aaa5fec6`: `4,164` candidates, `114` quarantined) and reconciled `4,152` verified notices (`3,372` `train` + `780` `validation`) and `1,822` HOSE-anchored `corporate_events` (`1,531` `train` + `291` `validation`).
+- Added `fetch_vci_financials` in `src/data/fundamentals.py` (with exact VCI banking metric mapping `bsa53/bsb103/bsb113/bsa78`) and ingested `31,652` quarterly & annual statement items across `2020–2025` (`25,912` `train` + `5,740` `validation`), reconciling `available_date` with HOSE category-`203` timestamps.
+- Staged and promoted `10,258` equity OHLCV bars (`8,515` `train` + `1,743` `validation`, `ACB` pre-`2020-12-09` excluded), `1,499` KBS+VCI reconciled `VNINDEX` & `sessions` rows (`1,250` `train` + `249` `validation`), and `2,962` exact-intraday-timestamp MinHash-deduplicated CafeF news articles (`2,851` `train` + `111` `validation`) into `data/processed/{train,validation}/` with SHA-256 manifest `data/processed/phase02_manifest.json`.
+- Verified downstream real-data compatibility on `Phase 03` (`UP: 3,159`, `SIDEWAYS: 2,799`, `DOWN: 2,522` on `train`; `386` banking ratio rows) and `Phase 05` (`Detector.fit` on real `VNINDEX`; `33,429` `AR/CAR` observations across `3,039` mature `train` HOSE disclosures).

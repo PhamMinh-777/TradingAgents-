@@ -26,30 +26,15 @@ def calc_available_date(
     delay_quarter: int = 45,
     delay_annual: int = 90
 ) -> pd.Timestamp:
-    """Xác định ngày thông tin BCTC chính thức khả dụng cho thị trường (Point-in-time).
-
-    Nguyên tắc:
-    - Nếu có ngày công bố thực tế (announce_date), sử dụng announce_date.
-    - Nếu không có, áp dụng độ trễ bảo thủ theo quy định công bố thông tin:
-      + Báo cáo quý: Ngày kết thúc quý + delay_quarter (mặc định 45 ngày).
-      + Báo cáo năm (Q4): Ngày kết thúc năm + delay_annual (mặc định 90 ngày).
-
-    Args:
-        fiscal_period: Chuỗi định dạng kỳ như '2023Q1', '2023-Q1', '2023Q4', '2023'.
-        announce_date: Ngày công bố thực tế nếu có.
-        delay_quarter: Số ngày trễ tối thiểu cho quý 1, 2, 3.
-        delay_annual: Số ngày trễ tối thiểu cho quý 4 / báo cáo năm.
-
-    Returns:
-        pd.Timestamp: Ngày thông tin có hiệu lực trên thị trường.
-    """
+    """Daily lag helper. Explicit Q4 is quarterly. A year alone denotes audited annual."""
     if announce_date and not pd.isna(announce_date):
-        dt = pd.to_datetime(announce_date).normalize()
+        dt = pd.to_datetime(announce_date)
         if dt.year > 2000:
             return dt
 
     period_str = str(fiscal_period).upper().strip()
-    match = re.search(r"(\d{4})[-_ ]?Q?([1-4])?", period_str)
+    period_str = re.sub(r"Q([1-4])[/ -](\d{4})", r"\2Q\1", period_str)
+    match = re.fullmatch(r"(\d{4})(?:[-_ ]?Q([1-4]))?", period_str)
     if not match:
         raise ValueError(f"Không thể phân tích kỳ tài chính từ: {fiscal_period}")
 
@@ -63,8 +48,8 @@ def calc_available_date(
         4: pd.Timestamp(f"{year}-12-31"),
     }
     period_end = quarter_ends[quarter]
-    delay = delay_annual if quarter == 4 else delay_quarter
-    return (period_end + pd.Timedelta(days=delay)).normalize()
+    delay = delay_annual if match.group(2) is None else delay_quarter
+    return (period_end + pd.Timedelta(days=delay))
 
 
 def fetch_raw_financials(ticker: str, period: str = "quarter") -> Dict[str, pd.DataFrame]:
@@ -78,42 +63,44 @@ def fetch_raw_financials(ticker: str, period: str = "quarter") -> Dict[str, pd.D
         Dict chứa 3 DataFrames: 'income', 'balance', 'cash_flow'.
     """
     RAW_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = RAW_DATA_DIR / f"{ticker}_fund_{period}.parquet"
-
-    # Đọc từ cache nếu có
-    if cache_path.exists():
-        try:
-            cached_df = pd.read_parquet(cache_path)
-            return {"combined": cached_df}
-        except Exception:
-            pass
-
+    # Legacy combined caches have no statement identity or version.
     results = {}
     try:
+        from src.data.vnstock_compat import resolve_provider, vnstock_major_version
         from vnstock import Fundamental
+        major, _ = vnstock_major_version()
+        f_kwargs = {"source": resolve_provider("fundamentals", "fhsc")[0]} if major >= 6 else {}
         f = Fundamental()
 
         # KQKD
         try:
-            results["income"] = f.equity(ticker).income_statement(period=period)
+            results["income"] = f.equity(ticker).income_statement(period=period, format="long", **f_kwargs)
+        except RuntimeError:
+            raise
         except Exception as e:
             logger.warning(f"[{ticker}] Không thể tải KQKD ({e})")
             results["income"] = pd.DataFrame()
 
         # CĐKT
         try:
-            results["balance"] = f.equity(ticker).balance_sheet(period=period)
+            results["balance"] = f.equity(ticker).balance_sheet(period=period, format="long", **f_kwargs)
+        except RuntimeError:
+            raise
         except Exception as e:
             logger.warning(f"[{ticker}] Không thể tải CĐKT ({e})")
             results["balance"] = pd.DataFrame()
 
         # LCTT
         try:
-            results["cash_flow"] = f.equity(ticker).cash_flow(period=period)
+            results["cash_flow"] = f.equity(ticker).cash_flow(period=period, format="long", **f_kwargs)
+        except RuntimeError:
+            raise
         except Exception as e:
             logger.warning(f"[{ticker}] Không thể tải LCTT ({e})")
             results["cash_flow"] = pd.DataFrame()
 
+    except RuntimeError:
+        raise
     except Exception as e:
         logger.warning(f"[{ticker}] vnstock Fundamental lỗi hoặc giới hạn cấp quyền: {e}")
         results["income"] = pd.DataFrame()
@@ -138,6 +125,25 @@ def standardize_statements_to_long(
         return pd.DataFrame(columns=["ticker", "fiscal_period", "item_code", "value", "available_date"])
 
     df = df_statement.copy()
+    if {"report_period", "item_id", "item_value"} <= set(df.columns):
+        df = df.rename(columns={"report_period": "fiscal_period", "item_id": "item_code", "item_value": "value"})
+        df["ticker"] = ticker
+        df["statement_type"] = statement_type
+        df["value"] = pd.to_numeric(df["value"], errors="raise")
+        df["available_date"] = df["fiscal_period"].map(
+            lambda period: calc_available_date(period, delay_quarter=delay_quarter, delay_annual=delay_annual)
+        )
+        return df
+    if {"period", "id", "value"} <= set(df.columns):
+        df = df.rename(columns={"period": "fiscal_period", "id": "item_code", "name": "item_name", "unit": "item_unit"})
+        df["ticker"] = ticker
+        df["statement_type"] = statement_type
+        df["value"] = pd.to_numeric(df["value"], errors="coerce")
+        df = df.dropna(subset=["value"]).copy()
+        df["available_date"] = df["fiscal_period"].map(
+            lambda period: calc_available_date(period, delay_quarter=delay_quarter, delay_annual=delay_annual)
+        )
+        return df
     cols = [str(c) for c in df.columns]
 
     # Nhận diện cột kỳ và cột chỉ tiêu
@@ -303,13 +309,13 @@ def get_fundamentals(
             return pd.DataFrame()
         fund_df = pd.read_parquet(fund_path)
 
-    as_of_ts = pd.to_datetime(as_of).normalize()
+    as_of_ts = pd.to_datetime(as_of)
     ticker_df = fund_df[fund_df["ticker"] == ticker].copy()
 
     if ticker_df.empty:
         return pd.DataFrame()
 
-    ticker_df["available_date"] = pd.to_datetime(ticker_df["available_date"]).dt.normalize()
+    ticker_df["available_date"] = pd.to_datetime(ticker_df["available_date"])
     valid_mask = ticker_df["available_date"] <= as_of_ts
     result = ticker_df[valid_mask].copy()
 
@@ -373,6 +379,297 @@ def build_and_save_fundamentals() -> pd.DataFrame:
     logger.info(f"Đã lưu BCTC chuẩn hóa: {out_file} ({len(fund_quarterly)} dòng)")
     logger.info(f"Đã lưu báo cáo độ phủ BCTC: {cov_path}")
     return fund_quarterly
+
+
+_EXACT_CODE_MAP = {
+    "bsa53": "assets",
+    "bs_total_assets": "assets",
+    "total_assets": "assets",
+    "assets": "assets",
+    "bsb103": "loans",
+    "bs_loans_to_customers": "loans",
+    "customer_loans": "loans",
+    "loans_to_customers": "loans",
+    "loans": "loans",
+    "bsb113": "customer_deposits",
+    "bs_customer_deposits": "customer_deposits",
+    "customer_deposits": "customer_deposits",
+    "deposits_from_customers": "customer_deposits",
+    "bsa78": "equity",
+    "bs_equity": "equity",
+    "total_equity": "equity",
+    "owners_equity": "equity",
+    "equity": "equity",
+}
+
+
+def _canonicalize_item_code(raw_code: object, raw_label: object = "") -> str:
+    code_clean = re.sub(r"\s+", "_", str(raw_code).strip().lower())
+    if code_clean in _EXACT_CODE_MAP:
+        return _EXACT_CODE_MAP[code_clean]
+    # Prevent collisions with composite/contra lines on Vietnamese bank balance sheets
+    if code_clean in {"bsa96", "bsb104", "bsb105", "bs_total_liabilities_and_equity"}:
+        return code_clean
+
+    label_low = str(raw_label).strip().lower()
+    combined = f"{code_clean.replace('_', ' ')} {code_clean} {label_low}".strip()
+    if (
+        ("cho vay khách hàng" in combined or "cho_vay_khach_hang" in combined)
+        and "dự phòng" not in combined
+        and "gross" not in combined
+    ):
+        return "loans"
+    if "tiền gửi của khách hàng" in combined or "tien_gui_cua_khach_hang" in combined:
+        return "customer_deposits"
+    if (
+        ("vốn chủ sở hữu" in combined or "von_chu_so_huu" in combined)
+        and "nợ phải trả" not in combined
+        and "nguồn vốn" not in combined
+    ):
+        return "equity"
+    if (
+        "tổng tài sản" in combined
+        or "tổng cộng tài sản" in combined
+        or "tong_tai_san" in combined
+    ):
+        return "assets"
+    return code_clean or "unknown_item"
+
+
+def fetch_vci_financials(
+    ticker: str,
+    period: str = "quarter",
+    *,
+    min_year: int = 2020,
+    max_year: int = 2025,
+) -> Dict[str, pd.DataFrame]:
+    """Fetch 2020..max_year bank statements from approved VCI public insight endpoint with SHA-256 disk cache."""
+    import hashlib
+    import json
+    import time
+    import requests
+
+    cache_dir = RAW_DATA_DIR / "vci_fundamentals"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Accept": "application/json",
+        "Origin": "https://trading.vietcap.com.vn",
+        "Referer": "https://trading.vietcap.com.vn/",
+    }
+    base_url = f"https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/{ticker}/financial-statement"
+
+    def _get_json(url: str, cache_name: str) -> Dict:
+        cpath = cache_dir / cache_name
+        if cpath.is_file():
+            return json.loads(cpath.read_text(encoding="utf8"))
+        time.sleep(0.6)
+        res = requests.get(url, headers=headers, timeout=25)
+        res.raise_for_status()
+        payload = res.json()
+        if not payload.get("successful"):
+            raise ValueError(f"VCI endpoint unsuccessful for {url}")
+        raw_bytes = res.content
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        (cache_dir / f"{digest}.json").write_bytes(raw_bytes)
+        cpath.write_bytes(raw_bytes)
+        return payload
+
+    metrics_payload = _get_json(f"{base_url}/metrics", f"{ticker}_metrics.json").get("data", {})
+    section_map = {
+        "balance": "BALANCE_SHEET",
+        "income": "INCOME_STATEMENT",
+        "cash_flow": "CASH_FLOW",
+    }
+    list_key = "quarters" if period == "quarter" else "years"
+    out: Dict[str, pd.DataFrame] = {}
+
+    for kind, sec_name in section_map.items():
+        field_titles = {
+            str(m.get("field")).strip().lower(): (m.get("titleVi") or m.get("titleEn") or "")
+            for m in metrics_payload.get(sec_name, [])
+            if m.get("field")
+        }
+        sec_payload = _get_json(f"{base_url}?section={sec_name}", f"{ticker}_{sec_name}.json")
+        entries = sec_payload.get("data", {}).get(list_key, []) or []
+        records = []
+        for entry in entries:
+            yr = entry.get("yearReport")
+            lr = entry.get("lengthReport")
+            if not isinstance(yr, int) or not (min_year <= yr <= max_year):
+                continue
+            if period == "quarter":
+                if lr not in (1, 2, 3, 4):
+                    continue
+                f_period = f"{yr}Q{lr}"
+            else:
+                if lr != 5:
+                    continue
+                f_period = f"{yr}"
+
+            for k, val in entry.items():
+                kl = str(k).strip().lower()
+                if kl not in field_titles or val is None:
+                    continue
+                if isinstance(val, (int, float)) and np.isfinite(val):
+                    records.append(
+                        dict(
+                            period=f_period,
+                            id=kl,
+                            name=field_titles[kl],
+                            unit="VND",
+                            value=float(val),
+                        )
+                    )
+        out[kind] = pd.DataFrame(records)
+    return out
+
+
+def _parse_fiscal_period_meta(fiscal_period: str) -> Tuple[pd.Timestamp, str, bool]:
+    """Return (period_end_timestamp, frequency, audited_flag)."""
+    text = str(fiscal_period).upper().strip()
+    m = re.fullmatch(r"(\d{4})[-_ ]?Q([1-4])", text)
+    if m:
+        year, q = int(m.group(1)), int(m.group(2))
+        ends = {
+            1: pd.Timestamp(f"{year}-03-31"),
+            2: pd.Timestamp(f"{year}-06-30"),
+            3: pd.Timestamp(f"{year}-09-30"),
+            4: pd.Timestamp(f"{year}-12-31"),
+        }
+        return ends[q], "quarter", False
+    m_year = re.fullmatch(r"(\d{4})", text)
+    if m_year:
+        year = int(m_year.group(1))
+        return pd.Timestamp(f"{year}-12-31"), "annual", True
+    raise ValueError(f"Unrecognized fiscal_period format: {fiscal_period}")
+
+
+def normalize_banking_statements(
+    df_long: pd.DataFrame,
+    *,
+    as_of: Union[str, pd.Timestamp],
+    disclosures_df: Optional[pd.DataFrame] = None,
+    delay_quarter: int = 45,
+    delay_annual: int = 90,
+    scope: str = "consolidated",
+    source: str = "vnstock",
+    run_id: str = "phase02",
+) -> pd.DataFrame:
+    """Convert standardized long statement rows into Phase 01 & Phase 03 banking contract schema.
+
+    Columns emitted satisfy both `docs/01_universe_and_data_schema.md` and `src/features/pipeline.py::banking`:
+    ticker, period_end, frequency, scope, statement_type, item_code, basis, value, unit,
+    audited, disclosure_id, published_at, available_date, availability_method,
+    source, source_url, source_id, raw_sha256, version, ingested_at, run_id.
+    """
+    from hashlib import sha256
+    from src.data.phase02 import HOSE_LISTING_DATES, ZONE, eligible, window
+
+    start, end = window(as_of)
+    if df_long is None or df_long.empty:
+        return pd.DataFrame()
+
+    ingested_at = min(pd.Timestamp.now(tz=ZONE), end)
+    cat203 = pd.DataFrame()
+    if disclosures_df is not None and not disclosures_df.empty:
+        valid_disc = eligible(disclosures_df, "published_at", as_of=end)
+        if "category" in valid_disc.columns:
+            cat203 = valid_disc[valid_disc["category"].astype(str) == "203"].copy()
+        elif "event_type" in valid_disc.columns:
+            cat203 = valid_disc[valid_disc["event_type"] == "earnings"].copy()
+
+    rows = []
+    for r in df_long.to_dict("records"):
+        ticker = str(r["ticker"]).strip().upper()
+        period_end, freq, audited = _parse_fiscal_period_meta(str(r["fiscal_period"]))
+        min_hose = HOSE_LISTING_DATES.get(ticker)
+        st_type = str(r.get("statement_type", "balance")).strip().lower()
+        basis = "instant" if st_type == "balance" else ("year" if freq == "annual" else "quarter")
+        unit = str(r.get("item_unit") or r.get("unit") or "VND")
+        item_label = r.get("item_name") or r.get("line_name") or ""
+        code = _canonicalize_item_code(r["item_code"], item_label)
+        val = float(r["value"])
+        if not np.isfinite(val):
+            continue
+
+        # Determine verified filing timestamp or conservative statutory end-of-day fallback
+        lag_days = delay_annual if freq == "annual" else delay_quarter
+        fallback_dt = (
+            pd.Timestamp(period_end.date(), tz=ZONE)
+            + pd.Timedelta(days=lag_days + 1)
+            - pd.Timedelta(microseconds=1)
+        )
+        avail_dt = fallback_dt
+        avail_method = f"lag{lag_days}"
+        disc_id = None
+        pub_dt = pd.NaT
+
+        if not cat203.empty:
+            # Match earliest verified category-203 notice for this ticker published in (period_end, period_end + lag_days + 15d]
+            hi_bound = pd.Timestamp(period_end.date(), tz=ZONE) + pd.Timedelta(days=lag_days + 15)
+            lo_bound = pd.Timestamp(period_end.date(), tz=ZONE) + pd.Timedelta(days=1)
+            matches = cat203[
+                (cat203["ticker"] == ticker)
+                & (cat203["published_at"] >= lo_bound)
+                & (cat203["published_at"] <= hi_bound)
+            ]
+            if not matches.empty:
+                first_filing = matches.sort_values("published_at").iloc[0]
+                pub_dt = first_filing["published_at"]
+                avail_dt = pub_dt
+                avail_method = "verified"
+                disc_id = str(first_filing["disclosure_id"])
+
+        if min_hose is not None and avail_dt.date() < min_hose:
+            continue
+        if not (start <= avail_dt <= end):
+            continue
+
+        filing_key = f"{source}|{ticker}|{period_end.date()}|{freq}|{scope}|{basis}|{unit}|{avail_dt.isoformat()}"
+        filing_version = sha256(filing_key.encode("utf8")).hexdigest()[:16]
+        source_id = disc_id or f"{ticker}_{period_end.date()}_{freq}_{scope}"
+        row_hash = sha256(f"{filing_key}|{st_type}|{code}|{val}".encode("utf8")).hexdigest()
+
+        rows.append(
+            dict(
+                ticker=ticker,
+                period_end=period_end,
+                frequency=freq,
+                scope=scope,
+                statement_type=st_type,
+                item_code=code,
+                basis=basis,
+                value=val,
+                unit=unit,
+                audited=audited,
+                disclosure_id=disc_id,
+                published_at=pub_dt,
+                available_date=avail_dt,
+                availability_method=avail_method,
+                source=source,
+                source_url=f"vnstock://{source}/{ticker}/{period_end.date()}",
+                source_id=source_id,
+                raw_sha256=row_hash,
+                version=filing_version,
+                ingested_at=ingested_at,
+                run_id=run_id,
+            )
+        )
+
+    out_df = pd.DataFrame(rows)
+    if not out_df.empty:
+        # Deduplicate if multiple raw aliases mapped to the same canonical item_code within one filing
+        out_df = (
+            out_df.sort_values(["available_date", "raw_sha256"], kind="stable")
+            .drop_duplicates(
+                subset=["ticker", "period_end", "frequency", "scope", "statement_type", "basis", "unit", "item_code", "available_date"],
+                keep="first",
+            )
+            .reset_index(drop=True)
+        )
+        assert_no_future(out_df, as_of=end, date_col="available_date")
+    return out_df
 
 
 if __name__ == "__main__":

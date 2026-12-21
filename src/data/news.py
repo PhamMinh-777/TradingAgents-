@@ -21,7 +21,7 @@ from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
 from src.utils.assert_no_future import assert_no_future
-from src.utils.config import load_config
+from src.utils.config import load_config, load_research_config
 from src.utils.logger import setup_logger
 from src.utils.paths import FIGURES_DIR, PROCESSED_DATA_DIR, RAW_DATA_DIR, TABLES_DIR
 
@@ -49,47 +49,35 @@ def clean_text(text: str) -> str:
 
 def generate_article_id(url: str) -> str:
     """Tạo ID duy nhất cho bài viết dựa trên băm SHA-256 của URL."""
-    clean_url = url.split("?")[0].strip().lower()
-    return hashlib.sha256(clean_url.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(canonical_url(url).encode()).hexdigest()
 
 
-def parse_vn_datetime(date_str: str) -> Optional[pd.Timestamp]:
-    """Phân tích chuỗi ngày giờ báo chí tiếng Việt về ISO múi giờ Việt Nam (UTC+7).
+def canonical_url(url):
+    from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+    u = urlsplit(url.strip())
+    params = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True)
+              if not k.lower().startswith("utm_") and k.lower() not in {"fbclid", "gclid"}]
+    return urlunsplit((u.scheme.lower(), u.netloc.lower(), u.path, urlencode(params), ""))
 
-    Hỗ trợ các định dạng phổ biến:
-    - DD-MM-YYYY - HH:MM AM/PM
-    - DD/MM/YYYY HH:MM
-    - YYYY-MM-DDTHH:MM:SS
-    """
-    if not date_str:
+
+def parse_vn_datetime(date_str):
+    """Only explicit publication instants. The two publisher templates use ICT."""
+    if not isinstance(date_str, str):
         return None
-
-    clean_str = re.sub(r"[,\-_]", " ", date_str).strip()
-    # Tìm mẫu ngày/tháng/năm
-    patterns = [
-        r"(\d{1,2})/(\d{1,2})/(\d{4})\s*(\d{1,2}):(\d{2})",
-        r"(\d{1,2})\s+(\d{1,2})\s+(\d{4})\s+(\d{1,2}):(\d{2})",
-        r"(\d{4})\s+(\d{1,2})\s+(\d{1,2})\s+(\d{1,2}):(\d{2})",
-        r"(\d{1,2})/(\d{1,2})/(\d{4})",
-    ]
-
-    for pat in patterns:
-        m = re.search(pat, date_str)
-        if m:
-            try:
-                # Dùng pd.to_datetime với dayfirst=True
-                dt = pd.to_datetime(m.group(0), dayfirst=True)
-                return dt.tz_localize("Asia/Ho_Chi_Minh") if dt.tz is None else dt.tz_convert("Asia/Ho_Chi_Minh")
-            except Exception:
-                pass
-
-    try:
-        dt = pd.to_datetime(date_str, errors="coerce", dayfirst=True)
-        if pd.notna(dt):
-            return dt.tz_localize("Asia/Ho_Chi_Minh") if dt.tz is None else dt.tz_convert("Asia/Ho_Chi_Minh")
-    except Exception:
-        pass
-
+    value = " ".join(date_str.split())
+    zone = "Asia/Ho_Chi_Minh"
+    for fmt in ("%d-%m-%Y - %I:%M %p", "%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S",
+                "%d-%m-%Y %H:%M", "%d-%m-%Y - %H:%M"):
+        try:
+            return pd.Timestamp(datetime.strptime(value, fmt), tz=zone)
+        except ValueError:
+            pass
+    if re.fullmatch(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?", value):
+        try:
+            stamp = pd.Timestamp(value)
+            return stamp.tz_convert(zone) if stamp.tzinfo else stamp.tz_localize(zone)
+        except ValueError:
+            pass
     return None
 
 
@@ -249,21 +237,14 @@ def clean_and_deduplicate_news(
         return pd.DataFrame(columns=empty_cols), pd.DataFrame(columns=empty_cols + ["rejection_reason"])
 
     if tickers_map is None:
-        tickers_map = {
-            "VCB": ["VCB", "Vietcombank", "Ngoại thương"],
-            "BID": ["BID", "BIDV", "Đầu tư và Phát triển"],
-            "CTG": ["CTG", "VietinBank", "Công thương"],
-            "MBB": ["MBB", "MB Bank", "Ngân hàng Quân đội", "Quân đội"],
-            "ACB": ["ACB", "Á Châu"],
-            "TCB": ["TCB", "Techcombank", "Kỹ thương"],
-            "VPB": ["VPB", "VPBank", "Việt Nam Thịnh Vượng"],
-        }
+        tickers_map = load_research_config()["issuer_aliases"]
 
     valid_list = []
     rejected_list = []
 
     seen_ids = set()
-    seen_shingles: List[Tuple[str, Set[str]]] = []  # (article_id, shingles)
+    buckets = {}
+    signatures = {}
 
     for item in raw_articles:
         art_id = item.get("article_id") or generate_article_id(item.get("url", ""))
@@ -312,7 +293,10 @@ def clean_and_deduplicate_news(
         # 5. Khử trùng lặp gần (MinHash / Jaccard similarity trên tiêu đề + lead)
         text_signature = get_shingles(f"{title} {lead}", k=3)
         is_near_dup = False
-        for prev_id, prev_shingles in seen_shingles:
+        bands = minhash_bands(text_signature)
+        candidates = set().union(*(buckets.get(key, set()) for key in bands))
+        for prev_id in sorted(candidates):
+            prev_shingles = signatures[prev_id]
             sim = jaccard_similarity(text_signature, prev_shingles)
             if sim >= similarity_threshold:
                 is_near_dup = True
@@ -326,7 +310,10 @@ def clean_and_deduplicate_news(
 
         # Hợp lệ
         seen_ids.add(art_id)
-        seen_shingles.append((art_id, text_signature))
+        signatures[art_id] = text_signature
+        for key in bands:
+            buckets.setdefault(key, set()).add(art_id)
+        item_copy["article_id"] = art_id
         valid_list.append(item_copy)
 
     df_valid = pd.DataFrame(valid_list)
@@ -417,120 +404,241 @@ def generate_coverage_report(
 
     return matrix
 
-
-def run_sample_pipeline() -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Chạy thử nghiệm pipeline tin tức cho 1 tháng (ví dụ 01/2024) với các fixture hoặc tin mẫu."""
-    from src.data.disclosures import HOSEDisclosureSource, save_disclosures
-
-    config = load_config()
-    tickers = config["tickers"]["state_owned"] + config["tickers"]["private"]
-
-    PROCESSED_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    TABLES_DIR.mkdir(parents=True, exist_ok=True)
-    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Đọc mẫu từ fixture hoặc tạo mẫu thử nghiệm đại diện cho 7 mã trong tháng 01/2024
-    sample_raw = [
-        {
-            "url": "https://cafef.vn/vietcombank-lai-41000-ty-2023.chn",
-            "title": "Vietcombank báo lãi kỷ lục hơn 41.000 tỷ đồng trong năm 2023",
-            "lead": "Ngân hàng TMCP Ngoại thương Việt Nam (VCB) tiếp tục giữ vị trí quán quân lợi nhuận.",
-            "body": "Vietcombank ghi nhận tổng tài sản tăng trưởng vượt bậc, nợ xấu được kiểm soát chặt chẽ.",
-            "published_at": pd.Timestamp("2024-01-15 08:30:00", tz="Asia/Ho_Chi_Minh"),
-            "source": "cafef"
-        },
-        {
-            "url": "https://vietstock.vn/mbb-tang-truong-tin-dung-manh-me.htm",
-            "title": "MBB: Ngân hàng Quân đội đạt tăng trưởng tín dụng ấn tượng trong quý 4",
-            "lead": "MB duy trì đà tăng trưởng cao nhờ số hóa mạnh mẽ.",
-            "body": "Năm 2023, Ngân hàng Quân đội ghi nhận lợi nhuận trước thuế tăng trưởng trên 15%.",
-            "published_at": pd.Timestamp("2024-01-18 10:00:00", tz="Asia/Ho_Chi_Minh"),
-            "source": "vietstock"
-        },
-        {
-            "url": "https://cafef.vn/bidv-ha-lai-suat-ho-tro-doanh-nghiep.chn",
-            "title": "BIDV tiên phong hạ lãi suất cho vay đầu năm 2024",
-            "lead": "BID cam kết đồng hành cùng doanh nghiệp thúc đẩy sản xuất kinh doanh.",
-            "body": "Ngân hàng TMCP Đầu tư và Phát triển Việt Nam triển khai gói tín dụng quy mô lớn.",
-            "published_at": pd.Timestamp("2024-01-20 14:00:00", tz="Asia/Ho_Chi_Minh"),
-            "source": "cafef"
-        },
-        {
-            "url": "https://vietstock.vn/techcombank-casa-hoi-phuc.htm",
-            "title": "Techcombank: Tỷ lệ CASA phục hồi mạnh mẽ về mức 40%",
-            "lead": "TCB tiếp tục dẫn đầu ngành về hiệu quả chi phí vốn và tỷ lệ tiền gửi không kỳ hạn.",
-            "body": "Ngân hàng Kỹ thương Việt Nam ghi nhận sự trở lại mạnh mẽ của dòng tiền gửi thanh toán.",
-            "published_at": pd.Timestamp("2024-01-22 09:15:00", tz="Asia/Ho_Chi_Minh"),
-            "source": "vietstock"
-        },
-        {
-            "url": "https://cafef.vn/acb-chat-luong-tai-san-vung-chac.chn",
-            "title": "ACB duy trì chất lượng tài sản lành mạnh nhất hệ thống",
-            "lead": "Ngân hàng Á Châu không đầu tư trái phiếu doanh nghiệp rủi ro.",
-            "body": "Tỷ lệ nợ xấu của ACB tiếp tục thuộc nhóm thấp nhất trong các ngân hàng tư nhân.",
-            "published_at": pd.Timestamp("2024-01-25 15:30:00", tz="Asia/Ho_Chi_Minh"),
-            "source": "cafef"
-        },
-        {
-            "url": "https://cafef.vn/ctg-vietinbank-but-pha-loi-nhuan.chn",
-            "title": "VietinBank: Lợi nhuận trước thuế năm 2023 vượt kế hoạch đề ra",
-            "lead": "CTG đẩy mạnh thu hồi nợ xử lý rủi ro và tăng thu ngoài lãi.",
-            "body": "Ngân hàng Công thương Việt Nam đạt kết quả kinh doanh vượt mong đợi.",
-            "published_at": pd.Timestamp("2024-01-28 11:20:00", tz="Asia/Ho_Chi_Minh"),
-            "source": "cafef"
-        },
-        {
-            "url": "https://vietstock.vn/vpb-hoan-tat-tang-von-voi-smbc.htm",
-            "title": "VPBank: Nền tảng vốn hàng đầu sau thương vụ với SMBC",
-            "lead": "VPB có hệ số an toàn vốn (CAR) cao nhất hệ thống.",
-            "body": "Ngân hàng Việt Nam Thịnh Vượng sẵn sàng cho các cơ hội bứt phá trong chu kỳ mới.",
-            "published_at": pd.Timestamp("2024-01-30 16:45:00", tz="Asia/Ho_Chi_Minh"),
-            "source": "vietstock"
-        },
-        # Bài trùng lặp
-        {
-            "url": "https://cafef.vn/vietcombank-lai-41000-ty-2023.chn?utm_source=share",
-            "title": "Vietcombank báo lãi kỷ lục hơn 41.000 tỷ đồng trong năm 2023",
-            "lead": "Ngân hàng TMCP Ngoại thương Việt Nam (VCB) tiếp tục giữ vị trí quán quân lợi nhuận.",
-            "body": "Vietcombank ghi nhận tổng tài sản tăng trưởng vượt bậc.",
-            "published_at": pd.Timestamp("2024-01-15 08:30:00", tz="Asia/Ho_Chi_Minh"),
-            "source": "cafef"
-        },
-        # Bài thiếu published_at
-        {
-            "url": "https://cafef.vn/tin-khong-ngay.chn",
-            "title": "Ngân hàng MB mở rộng mạng lưới chi nhánh",
-            "lead": "MB phát triển điểm giao dịch mới.",
-            "body": "Chi tiết mạng lưới...",
-            "published_at": None,
-            "source": "cafef"
-        }
-    ]
-
-    valid_df, rej_df = clean_and_deduplicate_news(sample_raw)
-
-    out_news = PROCESSED_DATA_DIR / "news.parquet"
-    out_rej = PROCESSED_DATA_DIR / "rejected_news.parquet"
-    valid_df.to_parquet(out_news, index=False)
-    rej_df.to_parquet(out_rej, index=False)
-
-    # Báo cáo độ phủ
-    cov_csv = TABLES_DIR / "news_coverage.csv"
-    cov_png = FIGURES_DIR / "news_coverage_heatmap.png"
-    cov_matrix = generate_coverage_report(valid_df, tickers, cov_csv, cov_png)
-
-    # Lưu disclosures mẫu
-    save_disclosures(valid_df.copy())
-
-    print("\n" + "=" * 70)
-    print("CHẠY THỬ NGHIỆM PIPELINE TIN TỨC THÀNH CÔNG")
-    print(f"Số bài hợp lệ lưu tại {out_news}: {len(valid_df)}")
-    print(f"Số bài bị loại lưu tại {out_rej}: {len(rej_df)}")
-    print(f"Báo cáo độ phủ lưu tại: {cov_csv}")
-    print("=" * 70)
-
-    return valid_df, rej_df, cov_matrix
+from functools import lru_cache
 
 
-if __name__ == "__main__":
-    run_sample_pipeline()
+@lru_cache(maxsize=1)
+def _seed():
+    return load_research_config()["project"]["seed"]
+
+
+def minhash_bands(shingles):
+    """64 deterministic MinHash permutations grouped into 16 bands."""
+    if not shingles:
+        return []
+    values = np.asarray([int.from_bytes(hashlib.sha256(x.encode()).digest()[:4], "big")
+                         for x in shingles], dtype=np.uint64)
+    rng = np.random.default_rng(_seed())
+    a, b = rng.integers(1, 2**32 - 1, size=(2, 64), dtype=np.uint64)
+    sig = ((values[:, None] * a + b) % 4294967291).min(axis=0)
+    return [(i, tuple(group)) for i, group in enumerate(sig.reshape(16, 4))]
+
+def crawl_cafef(tickers, directory, *, as_of, max_pages=300):
+    """Fetch publisher pages and reconcile feed timestamps with article HTML."""
+    from time import sleep
+    from urllib.parse import urljoin, urlsplit
+    from src.data.phase02 import window, stage, ZONE
+
+    start, end = window(as_of)
+    directory.mkdir(parents=True, exist_ok=True)
+    raw = directory / "raw"
+    raw.mkdir(exist_ok=True)
+    articles, rejected = [], []
+    parser = CafeFSource()
+    endpoint = "https://cafef.vn/du-lieu/Ajax/PageNew/News.ashx"
+
+    def fetch(url, **params):
+        sleep(1.5)
+        res = requests.get(url, params=params, timeout=25, allow_redirects=False)
+        if res.status_code != 200:
+            raise ValueError(f"HTTP {res.status_code}")
+        digest = hashlib.sha256(res.content).hexdigest()
+        (raw / digest).write_bytes(res.content)
+        return res, digest
+
+    for ticker in tickers:
+        seen = set()
+        for page in range(1, max_pages + 1):
+            try:
+                response, digest = fetch(endpoint, Symbol=ticker, NewsType=0, PageIndex=page, PageSize=30)
+                items = response.json()["Data"]
+                if not isinstance(items, list) or digest in seen:
+                    raise ValueError("invalid or repeated page")
+                if not items:
+                    break
+                seen.add(digest)
+            except (requests.RequestException, KeyError, ValueError, TypeError) as exc:
+                rejected.append(dict(ticker=ticker, page=page, reason=str(exc)))
+                break
+            times = []
+            for item in items:
+                link = item.get("LinkDetail") or ""
+                url = canonical_url(urljoin("https://cafef.vn", link))
+                try:
+                    stamp = re.fullmatch(r"/Date\((\d+)(?:[+-]\d{4})?\)/", str(item.get("DeployDate")))
+                    if not stamp:
+                        raise ValueError("invalid DeployDate")
+                    posted = pd.to_datetime(int(stamp[1]), unit="ms", utc=True).tz_convert(ZONE)
+                    times.append(posted)
+                    if not start <= posted <= end:
+                        continue
+                    if not link or urlsplit(url).netloc != "cafef.vn" or not url.startswith("https://"):
+                        raise ValueError("invalid article URL")
+                    article, content_hash = fetch(url)
+                    html = article.content.decode("utf8")
+                    record = parser.parse_html(html, url)
+                    published = record["published_at"]
+                    if published is None or published.floor("min") != posted.floor("min"):
+                        raise ValueError("unconfirmed publication time")
+                    soup = BeautifulSoup(html, "html.parser")
+                    for tag in soup.select('meta[property="article:modified_time"],meta[itemprop="dateModified"]'):
+                        if parse_vn_datetime(tag.get("content")) != posted:
+                            raise ValueError("modified article")
+                    record.update(published_at=posted, raw_sha256=content_hash, source_url=url,
+                                  source_id=generate_article_id(url), version=content_hash,
+                                  ingested_at=record["crawled_at"], run_id=directory.name,
+                                  canonical_url=url, feed_hash=digest)
+                    articles.append(record)
+                except (requests.RequestException, ValueError, OverflowError) as exc:
+                    rejected.append(dict(ticker=ticker, page=page, url=url, reason=str(exc)))
+            if len(times) == len(items) and max(times) < start:
+                break
+        else:
+            rejected.append(dict(ticker=ticker, reason="page limit reached"))
+
+    articles.sort(key=lambda item: item["published_at"])
+    df, excluded = clean_and_deduplicate_news(articles)
+    rejected.extend(dict(url=item["url"], reason=item["rejection_reason"])
+                    for item in excluded.to_dict("records"))
+    pd.DataFrame(rejected, columns=["ticker", "page", "url", "reason"]).to_parquet(
+        directory / "rejected_news.parquet", index=False)
+    if df.empty:
+        raise ValueError("No eligible news. Review rejected_news.parquet")
+    df["tickers"] = df["ticker_candidates"]
+    df["cluster_id"] = df["article_id"]
+    return stage(df, directory, "news", "published_at", as_of=end)
+
+
+def crawl_vietstock(tickers, directory, *, as_of, max_pages=200):
+    """Fetch Vietstock ticker archive pages and reconcile timestamps with article HTML."""
+    from time import sleep
+    from urllib.parse import urljoin, urlsplit
+    from src.data.phase02 import ZONE, stage, window
+
+    start, end = window(as_of)
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    raw = directory / "raw_vietstock"
+    raw.mkdir(exist_ok=True)
+    articles, rejected = [], []
+    parser = VietstockSource()
+    headers = dict(parser.headers)
+
+    def fetch(url, **params):
+        sleep(1.5)
+        res = requests.get(url, params=params or None, headers=headers, timeout=25, allow_redirects=False)
+        if res.status_code != 200:
+            raise ValueError(f"HTTP {res.status_code}")
+        digest = hashlib.sha256(res.content).hexdigest()
+        (raw / digest).write_bytes(res.content)
+        return res, digest
+
+    for ticker in tickers:
+        seen_pages = set()
+        for page in range(1, max_pages + 1):
+            feed_url = f"https://finance.vietstock.vn/{ticker}/tin-tuc-su-kien.htm"
+            try:
+                response, digest = fetch(feed_url, page=page)
+                if digest in seen_pages:
+                    raise ValueError("repeated archive page")
+                seen_pages.add(digest)
+                feed_soup = BeautifulSoup(response.content.decode("utf8", errors="replace"), "html.parser")
+                anchors = [
+                    a for a in feed_soup.select("a[href]")
+                    if re.search(r"/\d{4}/\d{2}/[^\"']+\.htm$", a.get("href") or "")
+                ]
+                if not anchors:
+                    break
+            except (requests.RequestException, ValueError) as exc:
+                rejected.append(dict(ticker=ticker, page=page, url=feed_url, reason=str(exc)))
+                break
+
+            times = []
+            seen_urls = set()
+            for a in anchors:
+                href = a.get("href") or ""
+                url = canonical_url(urljoin("https://vietstock.vn", href))
+                if url in seen_urls:
+                    continue
+                seen_urls.add(url)
+                try:
+                    host = urlsplit(url).netloc.lower()
+                    if not (host == "vietstock.vn" or host.endswith(".vietstock.vn")) or not url.startswith("https://"):
+                        raise ValueError("invalid article URL")
+                    art_res, content_hash = fetch(url)
+                    html = art_res.content.decode("utf8", errors="replace")
+                    record = parser.parse_html(html, url)
+                    published = record["published_at"]
+                    if published is None:
+                        raise ValueError("unconfirmed publication time")
+                    published = published.tz_convert(ZONE)
+                    times.append(published)
+                    if not (start <= published <= end):
+                        continue
+                    soup = BeautifulSoup(html, "html.parser")
+                    for tag in soup.select('meta[property="article:modified_time"],meta[itemprop="dateModified"]'):
+                        mod_dt = parse_vn_datetime(tag.get("content"))
+                        if mod_dt is not None and mod_dt.floor("min") != published.floor("min"):
+                            raise ValueError("modified article")
+                    record.update(
+                        published_at=published,
+                        raw_sha256=content_hash,
+                        source_url=url,
+                        source_id=generate_article_id(url),
+                        version=content_hash,
+                        ingested_at=min(record["crawled_at"], end),
+                        run_id=directory.name,
+                        canonical_url=url,
+                        feed_hash=digest,
+                    )
+                    articles.append(record)
+                except (requests.RequestException, ValueError, OverflowError) as exc:
+                    rejected.append(dict(ticker=ticker, page=page, url=url, reason=str(exc)))
+            if times and max(times) < start:
+                break
+        else:
+            rejected.append(dict(ticker=ticker, page=max_pages, url="", reason="page limit reached"))
+
+    articles.sort(key=lambda item: item["published_at"])
+    df, excluded = clean_and_deduplicate_news(articles)
+    rejected.extend(
+        dict(ticker="", page=None, url=item["url"], reason=item["rejection_reason"])
+        for item in excluded.to_dict("records")
+    )
+    pd.DataFrame(rejected, columns=["ticker", "page", "url", "reason"]).to_parquet(
+        directory / "rejected_vietstock_news.parquet", index=False
+    )
+    if df.empty:
+        raise ValueError("No eligible Vietstock news. Review rejected_vietstock_news.parquet")
+    df["tickers"] = df["ticker_candidates"]
+    df["cluster_id"] = df["article_id"]
+    return stage(df, directory, "vietstock_news", "published_at", as_of=end)
+
+
+def merge_and_stage_news_frames(
+    frames: List[pd.DataFrame],
+    directory: Path,
+    *,
+    as_of,
+    similarity_threshold: float = 0.85,
+):
+    """Chronologically deduplicate across multiple publishers (e.g. CafeF + Vietstock) and stage `news`."""
+    from src.data.phase02 import ZONE, eligible, stage, window
+
+    _, end = window(as_of)
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    non_empty = [eligible(f, "published_at", as_of=end) for f in frames if f is not None and not f.empty]
+    if not non_empty:
+        raise ValueError("No eligible news frames to merge")
+    combined = pd.concat(non_empty, ignore_index=True).sort_values("published_at", kind="stable")
+
+    raw_records = combined.to_dict("records")
+    valid_df, excluded_df = clean_and_deduplicate_news(raw_records, similarity_threshold=similarity_threshold)
+    if not excluded_df.empty:
+        excluded_df.to_parquet(directory / "rejected_cross_source_news.parquet", index=False)
+    if valid_df.empty:
+        raise ValueError("All merged news rows were rejected during cross-source deduplication")
+    valid_df["tickers"] = valid_df["ticker_candidates"]
+    valid_df["cluster_id"] = valid_df["article_id"]
+    return stage(valid_df, directory, "news", "published_at", as_of=end)

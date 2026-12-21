@@ -73,7 +73,7 @@ def test_verify_rights_adjustment():
     })
     df_adj = verify_rights_adjustment(df, "VCB")
     assert "Adj Close" in df_adj.columns
-    assert (df_adj["Adj Close"] == df_adj["Close"]).all()
+    assert df_adj["Adj Close"].isna().all()
 
 
 def test_process_and_save_dataset(tmp_path):
@@ -108,12 +108,14 @@ def test_process_and_save_dataset(tmp_path):
     state_owned = ["VCB"]
     private_owned = ["MBB"]
 
-    ohlcv_long, vni_clean, quality_df = process_and_save_dataset(
-        stock_dict=stock_dict,
-        vni_df=df_vni,
-        state_owned=state_owned,
-        private_owned=private_owned
-    )
+    with patch("src.data.prices.PROCESSED_DATA_DIR", tmp_path / "processed"), \
+         patch("src.data.prices.TABLES_DIR", tmp_path / "tables"):
+        ohlcv_long, vni_clean, quality_df = process_and_save_dataset(
+            stock_dict=stock_dict,
+            vni_df=df_vni,
+            state_owned=state_owned,
+            private_owned=private_owned
+        )
 
     assert len(ohlcv_long) == 10  # 5 rows x 2 tickers
     assert set(ohlcv_long["ticker"].unique()) == {"VCB", "MBB"}

@@ -23,9 +23,9 @@ def test_calc_available_date():
     d_q2 = calc_available_date("2023-Q2", delay_quarter=45)
     assert d_q2 == pd.Timestamp("2023-08-14")
 
-    # 3. Quý 4 kết thúc 31/12 + 90 ngày -> 31/03 năm sau
-    d_q4 = calc_available_date("2023Q4", delay_annual=90)
-    assert d_q4 == pd.Timestamp("2024-03-30") or d_q4 == pd.Timestamp("2024-03-31")
+    # Quarterly Q4 and audited annual filings use different fallback lags.
+    assert calc_available_date("2023Q4") == pd.Timestamp("2024-02-14")
+    assert calc_available_date("2023") == pd.Timestamp("2024-03-30")
 
     # 4. Khi có ngày công bố thực tế
     d_ann = calc_available_date("2023Q1", announce_date="2023-04-25")

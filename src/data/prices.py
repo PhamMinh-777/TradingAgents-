@@ -244,7 +244,10 @@ def fetch_ohlcv(
     if not time_col:
         raise KeyError(f"Không tìm thấy cột thời gian trong dữ liệu {symbol}: {full_df.columns}")
 
-    full_df["date"] = pd.to_datetime(full_df[time_col]).dt.tz_localize(None).dt.normalize()
+    times = pd.to_datetime(full_df[time_col])
+    if times.dt.tz is not None:
+        times = times.dt.tz_convert("Asia/Ho_Chi_Minh").dt.tz_localize(None)
+    full_df["date"] = times.dt.normalize()
     full_df = full_df.drop(columns=[time_col]) if time_col != "date" else full_df
 
     # Loại bỏ trùng ngày, sắp xếp tăng dần
@@ -357,22 +360,10 @@ def check_price_data_quality(df: pd.DataFrame, ticker: str) -> Dict[str, Union[s
 
 
 def verify_rights_adjustment(df: pd.DataFrame, ticker: str) -> pd.DataFrame:
-    """Xác minh và chuẩn hóa giá đã điều chỉnh quyền (Adj Close).
-
-    Dữ liệu KBS trên vnstock v5 đã được điều chỉnh kỹ thuật cho các đợt chia cổ tức bằng cổ phiếu / cổ tức tiền.
-    Nếu cột 'Adj Close' chưa có hoặc là bản sao của Close, thiết lập và ghi chú vào change_log.
-    """
+    """Unknown adjustment history must remain null."""
     df = df.copy()
-    if "Adj Close" not in df.columns:
-        df["Adj Close"] = df["Close"]
-        log_change(
-            ticker=ticker,
-            date="all",
-            column="Adj Close",
-            old_val="None",
-            new_val="Close",
-            reason="Khởi tạo cột Adj Close khớp với Close (giá KBS đã điều chỉnh quyền)"
-        )
+    if "Adj Close" not in df:
+        df["Adj Close"] = float("nan")
     return df
 
 

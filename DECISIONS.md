@@ -1,0 +1,110 @@
+# DECISIONS.md — Research Architecture Decisions & Human Approval Log
+
+> **Purpose**: Record all methodological, architectural, and operational decisions, their supporting rationale grounded in `BM02.docx`, and open uncertainties requiring explicit human (PI / Faculty Advisor) approval.
+
+---
+
+## Status Legend
+- `ACCEPTED`: Adopted within Phase 00 scope and strictly compliant with `BM02.docx`.
+- `PROPOSED (REQUIRES HUMAN APPROVAL)`: Documented recommendation awaiting explicit researcher/advisor confirmation before locking in downstream phases.
+- `SUPERSEDED`: Replaced by a newer decision record.
+
+---
+
+## Active Decisions & Open Uncertainties
+
+### DEC-001 — Stock Universe Selection (5–10 Listed HOSE Equities)
+- **Date**: 2026-12-15 (Phase 01, explicit human approval)
+- **Status**: `ACCEPTED`
+- **Context**: `BM02.docx` Section 4 specifies *"khoảng 5–10 cổ phiếu niêm yết trên HOSE, ưu tiên lựa chọn các cổ phiếu thuộc cùng một ngành hoặc có đặc điểm tương đồng để thuận lợi cho việc so sánh."* Pre-existing `config/config.yaml` and `src/data/fundamentals.py` instantiate **7 HOSE commercial bank tickers**:
+  - State-owned commercial banks (*NHTM Nhà nước*): `VCB`, `BID`, `CTG`
+  - Private joint-stock commercial banks (*NHTM Cổ phần tư nhân*): `MBB`, `ACB`, `TCB`, `VPB`
+  - Market benchmark: `VNINDEX`
+- **Rationale**:
+  1. 7 stocks lies squarely inside BM02's `[5, 10]` HOSE constraint.
+  2. Same-sector comparison reduces differences in reporting structure. Verify HOSE eligibility per session.
+- Locked to VCB, BID, CTG, MBB, ACB, TCB, VPB and benchmark VNINDEX only.
+
+---
+
+### DEC-002 — Dual Configuration Compatibility (`configs/research.yaml` & `config/config.yaml`)
+- **Date**: 2026-12-14 (Phase 00)
+- **Status**: `ACCEPTED`
+- **Context**: Phase 00 governance establishes `configs/research.yaml` as the comprehensive research parameter specification, whereas pre-existing modules (`src/utils/paths.py`, `src/utils/config.py`, and 33 unit tests) read `config/config.yaml`.
+- **Decision**:
+  1. Establish `configs/research.yaml` as the authoritative, full-scope research specification covering BM02 governance, chronological splits, leakage guards, 3-class target settings, multi-agent roles, regime/event-study parameters, evaluation metrics, and the `2,600,000 VND` budget cap.
+  2. Expose `RESEARCH_CONFIG_PATH` and `load_research_config()` in `src/utils/` while keeping `config/config.yaml` intact and synchronized on shared runtime keys so zero existing imports or unit tests break.
+- **Consequences**: Complete backward compatibility with existing `src/` tests and clean forward migration for Phases 01–08.
+
+---
+
+### DEC-003 — Definition of 3-Class Reference Trend Label (`UP` / `DOWN` / `SIDEWAYS`)
+- **Status**: `ACCEPTED` (human approval, 2026-12-15)
+- Five trading sessions. UP above +tau, DOWN below -tau, SIDEWAYS inclusive. Candidate tau 0.015. Verify solely on completed within-train outcomes. No verification on smoke data.
+
+---
+
+### DEC-004 - Local LLM and cost controls
+- **Status**: `ACCEPTED` (human approval, 2026-12-15)
+- Ollama 0.30.11, qwen2.5:3b Q4_K_M, manifest SHA-256 357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b. Exact knowledge cutoff unknown. No post-cutoff claims. See [publisher](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct).
+- Local/Colab, temperature 0.0, SHA-256 disk cache .cache/llm/. Estimate before bulk calls. Paid runs disabled. Separate approval required for any expenditure and mandatory pause above 50,000 VND per batch. BM02 caps remain unchanged.
+
+---
+
+### DEC-005 — Baseline Methods (*Phương pháp đối chứng*) & Ablation Matrix
+- **Date**: 2026-12-14 (Phase 00)
+- **Status**: `PROPOSED (REQUIRES HUMAN APPROVAL)`
+- **Context**: `BM02.docx` Section 5 mandates comparing against baseline methods (*một số phương pháp đối chứng*) and conducting component-level ablation (*phân tích loại bỏ từng tác tử ở mức phù hợp*) using `Accuracy`, `F1-score`, `Return`, and `Sharpe Ratio`.
+- **Proposed Minimal & Fair Matrix (No Scope Creep)**:
+  - **Baselines**:
+    1. Passive Market / Universe Benchmarks: `VNINDEX` & Equal-Weight Buy-and-Hold (`Return`, `Sharpe Ratio`).
+    2. Rule-Based Technical Baseline (e.g., MA/RSI/MACD trend rules calibrated on `train`).
+    3. Supervised Quantitative ML Baseline (e.g., Logistic Regression / XGBoost on the exact point-in-time quantitative + sentiment features, trained on `2020–2024`, tuned on `2025`).
+    4. Single-Agent Monolithic LLM Baseline (same multimodal context fed to a single LLM prompt without multi-agent decomposition).
+  - **Ablations**:
+    1. Full System minus Technical Agent
+    2. Full System minus Fundamental Agent
+    3. Full System minus News & Disclosure Agent
+    4. Full System minus Market Regime Detection
+    5. Full System minus Event Study Context
+    6. Full System minus Risk Management Layer
+- **Action Required Before Phase 06**: Human PI confirmation of the exact baseline and ablation roster prior to running evaluation.
+
+---
+
+### DEC-006 — Python Environment & `vnstock>=5.0.0` Package Index Resolution
+- **Date**: 2026-12-14 (Phase 00)
+- **Status**: `ACCEPTED`
+- **Context**: Standard PyPI does not host `vnstock>=5.0.0` (which is distributed via `https://vnstocks.com/api/packages`, as seen in `notebooks/00_setup.ipynb`), causing plain `pip install -r requirements.txt` to fail in a fresh virtual environment unless the extra index URL is configured.
+- **Decision**:
+  1. Configure `.venv` on Python 3.13 (`C:\Windows\py.exe -3.13 -m venv .venv`) as the canonical local interpreter.
+  2. Add `--extra-index-url https://vnstocks.com/api/packages` directly to `requirements.txt` and document it in `README.md` so `pip install -r requirements.txt` succeeds deterministically across local Windows and Google Colab environments.
+
+---
+
+### DEC-007 — Quarantine of Uncommitted Exploratory Notebooks & Sample Processed Parquets
+- **Date**: 2026-12-14 (Phase 00)
+- **Status**: `ACCEPTED`
+- **Context**: Workspace audit found untracked root notebooks (`mainNCKH.ipynb`, `NCKH (1).ipynb`) and tiny parquet files (`0.6 KB – 8.3 KB`) in `data/processed/`.
+- **Decision**:
+  1. Do not delete user-created root notebooks (`mainNCKH.ipynb`, `NCKH (1).ipynb`), avoiding destructive actions; leave them untouched as exploratory scratch references while keeping production code strictly in `src/` and official notebooks in `notebooks/`.
+  2. Treat current `data/processed/*.parquet` files solely as preliminary smoke-test artifacts—NOT validated `[01/2020 – 09/2026]` research datasets—until Phase 02 regenerates them with full provenance manifests.
+
+## Repository layout - 2026-12-14
+Keep vn_banking_agents/ isolated because the two histories have independent src and config trees. See PROJECT_LAYOUT.md. No research parameters adopted.
+
+## HOSE metadata (PROPOSED for research use)
+Keep postedDate as a candidate only until timezone, disclosure evidence, revisions and historical listing eligibility are checked. DEC-001 was provisional at pilot time and was accepted on 2026-12-15. No changes to locked test or production dataset.
+
+### DEC-008 - Phase 01 data source hierarchy
+- **Date**: 2026-12-15 (explicit human approval)
+- **Status**: `ACCEPTED`
+- See [source priority](docs/01_universe_and_data_schema.md#source-priority-dec-008). HOSE for official notices, calendar and listings, issuer IR for filings, vnstock (`5.1.0` KBS then VCI) for daily bars, vnstock statement/event checks reconciled against HOSE disclosures, CafeF and Vietstock for news.
+- Approved for `train` (`2020-01-01..2024-12-31`) and `validation` (`2025-01-01..2025-12-31`) collection and promotion into `data/processed/{train,validation}/`. Held-out `test` (`2026-01-01..2026-09-30`) remains strictly locked under `DEC-009`.
+
+### DEC-009 - Restricted Phase 02 Test acquisition
+- Status PROPOSED (REQUIRES HUMAN APPROVAL), 2026-12-15.
+- Permit only ingestion, quality checks and sealed chronological manifest creation for the configured held-out period. No modeling or tuning. DEC-008 source confirmation is separate. Until approved, keep Test locked and avoid unbounded provider calls.
+
+### DEC-010 - Phase 05 integration defaults
+- PROPOSED for review, 2026-12-15. One-sided regime filter, normalized regime multipliers, category CAR context, weighted voting and risk thresholds in configs/research.yaml phase05 are engineering defaults only. No empirical tuning, execution changes or Phase 06 approval. Confirm the thresholds and interface after upstream data and specialist reports are available.

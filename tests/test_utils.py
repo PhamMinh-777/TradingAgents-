@@ -5,12 +5,12 @@ Unit tests cho module src/utils.
 import os
 import pytest
 import pandas as pd
-from src.utils.config import load_config
+from src.utils.config import load_config, load_research_config
 from src.utils.logger import setup_logger
 from src.utils.seed import set_seed
 from src.utils.assert_no_future import assert_no_future
 from src.utils.check_env import check_environment
-from src.utils.paths import get_project_root, CONFIG_PATH
+from src.utils.paths import get_project_root, CONFIG_PATH, RESEARCH_CONFIG_PATH
 
 
 def test_project_root():
@@ -80,3 +80,42 @@ def test_check_environment():
     """Kiểm tra hàm kiểm tra biến môi trường."""
     res = check_environment()
     assert isinstance(res, bool)
+
+
+def test_load_research_config_bm02_compliance():
+    """Kiểm tra configs/research.yaml và các tài liệu Phase 00 tuân thủ chặt chẽ BM02.docx."""
+    root = get_project_root()
+    required_docs = [
+        "AGENTS.md",
+        "PROJECT_BRIEF.md",
+        "RESEARCH_PLAN.md",
+        "PROGRESS.md",
+        "DECISIONS.md",
+        "CHANGELOG.md",
+        "README.md",
+        "configs/research.yaml",
+    ]
+    for rel_path in required_docs:
+        p = root / rel_path
+        assert p.exists(), f"Thiếu file bắt buộc của Phase 00: {rel_path}"
+        assert p.stat().st_size > 100, f"File rỗng hoặc quá ngắn: {rel_path}"
+
+    rcfg = load_research_config(RESEARCH_CONFIG_PATH)
+    assert rcfg["scope"]["exchange"] == "HOSE"
+    all_tickers = rcfg["tickers"]["state_owned"] + rcfg["tickers"]["private"]
+    assert rcfg["scope"]["min_tickers"] <= len(all_tickers) <= rcfg["scope"]["max_tickers"]
+
+    splits = rcfg["dates"]["splits"]
+    assert rcfg["dates"]["allow_random_shuffle"] is False
+    assert splits["train"]["start"] == "2020-01-01"
+    assert splits["train"]["end"] == "2024-12-31"
+    assert splits["validation"]["start"] == "2025-01-01"
+    assert splits["validation"]["end"] == "2025-12-31"
+    assert splits["test"]["start"] == "2026-01-01"
+    assert splits["test"]["end"] == "2026-09-30"
+    assert pd.Timestamp(splits["train"]["end"]) < pd.Timestamp(splits["validation"]["start"])
+    assert pd.Timestamp(splits["validation"]["end"]) < pd.Timestamp(splits["test"]["start"])
+
+    assert set(rcfg["task"]["classes"]) == {"UP", "DOWN", "SIDEWAYS"}
+    assert rcfg["budget"]["total_cap_vnd"] == 2600000
+    assert rcfg["llm"]["temperature"] == 0.0

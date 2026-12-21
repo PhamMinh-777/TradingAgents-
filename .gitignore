@@ -46,6 +46,12 @@ outputs/figures/*
 outputs/logs/*
 !outputs/logs/.gitkeep
 
+outputs/reports/*
+!outputs/reports/.gitkeep
+
+outputs/artifacts/*
+!outputs/artifacts/.gitkeep
+
 *.log
 
 # ------------------------------------------------------------------------------

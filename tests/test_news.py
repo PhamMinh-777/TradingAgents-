@@ -39,7 +39,7 @@ def test_generate_article_id():
     id1 = generate_article_id(url1)
     id2 = generate_article_id(url2)
     assert id1 == id2  # URL gốc giống nhau sau khi bỏ query params
-    assert len(id1) == 16
+    assert len(id1) == 64
 
 
 def test_parse_vn_datetime():

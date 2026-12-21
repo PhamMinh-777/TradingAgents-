@@ -1,0 +1,267 @@
+# ==============================================================================
+# Authoritative Research Configuration — Phase 00..08
+# Source of Truth: materials/BM/BM02.docx (Form TT/P.QLPTKHCN/13/BM02)
+# Academic Year: 2026–2027 | Project: vn-llm-agents
+# ==============================================================================
+
+project:
+  name: "vn-llm-agents"
+  title_vi: "Ứng dụng mô hình ngôn ngữ lớn (LLM) và hệ thống đa tác tử (Multi-agents) hỗ trợ ra quyết định tham khảo trong phân tích tài chính và giao dịch chứng khoán."
+  title_en: "Applying Large Language Models and Multi-Agent Systems for Reference Decision Support in Financial Analysis and Stock Trading"
+  academic_year: "2026-2027"
+  proposal_reference: "materials/BM/BM02.docx"
+  decision_mode: "reference_only"     # Strictly reference decision-support; no live execution
+  evaluation_mode: "historical_backtest"
+  seed: 42
+  currency: "VND"
+  price_unit: "thousand_VND"
+
+# ------------------------------------------------------------------------------
+# 1. Universe & Scope Constraints (BM02 Section 4)
+# ------------------------------------------------------------------------------
+scope:
+  exchange: "HOSE"
+  min_tickers: 5
+  max_tickers: 10
+  same_industry_priority: true
+  sector: "Commercial Banking (HOSE)"
+  universe_approval_status: "ACCEPTED"  # DEC-001
+
+tickers:
+  state_owned:
+    - "VCB"
+    - "BID"
+    - "CTG"
+  private:
+    - "MBB"
+    - "ACB"
+    - "TCB"
+    - "VPB"
+  benchmark: "VNINDEX"
+
+# ------------------------------------------------------------------------------
+# 2. Temporal Window & Chronological Splits (BM02 Section 4)
+#    STRICT RULE: shuffle = false across all splits and loaders
+# ------------------------------------------------------------------------------
+dates:
+  granularity: "daily"
+  start_date: "2020-01-01"
+  end_date: "2026-09-30"
+  allow_random_shuffle: false
+  splits:
+    train:
+      start: "2020-01-01"
+      end: "2024-12-31"
+      role: "Model fitting, scaler estimation, HMM/regime calibration, event-study baselines"
+    validation:
+      start: "2025-01-01"
+      end: "2025-12-31"
+      role: "Prompt refinement, agent coordination tuning, threshold validation"
+    test:
+      start: "2026-01-01"
+      end: "2026-09-30"
+      role: "Held-out out-of-sample evaluation (LOCKED until Phase 06 sign-off)"
+      locked: true
+
+# ------------------------------------------------------------------------------
+# 3. Leakage Prevention & Point-in-Time Rules (BM02 Sections 2, 4, 5, 6, 9)
+# ------------------------------------------------------------------------------
+leakage_control:
+  enforce_assert_no_future: true
+  fundamentals_index_column: "available_date"   # Never use period_end directly
+  fundamentals_delay_days_quarter: 45
+  fundamentals_delay_days_annual: 90
+  text_timestamp_column: "published_at"
+  reject_missing_or_ambiguous_timestamps: true
+  fit_scalers_on_split_only: "train"
+  require_llm_knowledge_cutoff_log: true
+  run_entity_masking_leakage_probe: true        # Phase 06 (cf. Profit Mirage, Li et al., 2025)
+
+# ------------------------------------------------------------------------------
+# 4. Prediction Task & HOSE Backtest Parameters (BM02 Sections 4 & 5)
+# ------------------------------------------------------------------------------
+task:
+  type: "three_class_trend_classification"
+  classes:
+    - "UP"        # Tăng
+    - "DOWN"      # Giảm
+    - "SIDEWAYS"  # Đi ngang
+  horizon_h_trading_days: 5                     # DEC-003 ACCEPTED
+  sideways_threshold_tau: 0.015                 # Candidate +-1.5% deadband (DEC-003, calibrate on train only)
+  threshold_approval_status: "ACCEPTED"
+  calibration_split: train
+  tau_verified: false
+
+trading:
+  horizon_h: 5
+  decision_every_n_days: 5
+  initial_capital: 100000000                    # 100,000,000 VND
+  transaction_fee: 0.0025                       # 0.25% per leg
+  sales_tax: 0.0010                             # 0.10% on sell orders (Vietnam equity rule)
+  lot_size: 100                                 # HOSE board lot
+  price_limit_ratio: 0.07                       # HOSE +-7% daily price band
+  allow_short_selling: false                    # Long / Cash reference allocation on HOSE
+
+# ------------------------------------------------------------------------------
+# 5. Multimodal Data Pipeline (BM02 Sections 4 & 5)
+# ------------------------------------------------------------------------------
+data:
+  modalities:
+    - "daily_ohlcv"
+    - "financial_statements"
+    - "corporate_disclosures"
+    - "financial_news"
+  prices_source: "kbs"
+  fallback_sources:
+    - "vci"
+    - "msn"
+  rate_limit_rpm: 50
+  raw_dir: "data/raw"
+  interim_dir: "data/interim"
+  processed_dir: "data/processed"
+  fundamentals_delay_days_quarter: 45
+  fundamentals_delay_days_annual: 90
+
+# ------------------------------------------------------------------------------
+# 6. LLM, Multi-Agent, Regime & Event Study Architecture (BM02 Section 5)
+# ------------------------------------------------------------------------------
+llm:
+  approval_status: "ACCEPTED"  # DEC-004
+  model_digest: "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b"
+  runtime_version: "0.30.11"
+  knowledge_cutoff: null  # exact date not verified
+  paid_enabled: false
+  provider: "ollama"                            # Local/Colab GPU default; commercial API gated by DEC-004
+  roles:
+    extractor: "qwen2.5:3b"
+    agent: "qwen2.5:3b"
+    judge: "qwen2.5:3b"
+  temperature: 0.0                              # Deterministic primary runs
+  json_schema_validation: true
+  use_disk_cache: true
+  cache_dir: ".cache/llm"
+
+architecture:
+  reference_framework: "TradingAgents"
+  specialist_agents:
+    - "technical_analyst"
+    - "fundamental_analyst"
+    - "news_disclosure_analyst"
+  supporting_modules:
+    - "market_regime_detector"
+    - "event_study_analyzer"
+    - "risk_manager"
+  synthesis_mechanism: "controlled_coordinator_judge"
+
+event_study:
+  anchor_events: "corporate_disclosures"
+  estimation_window_trading_days: [-120, -21]   # Strictly pre-event
+  event_window_trading_days: [-5, 5]            # Post-event returns analyzed on train only; never leaked past as_of
+  benchmark_ticker: "VNINDEX"
+
+regime_detection:
+  benchmark_ticker: "VNINDEX"
+  fit_split: "train"
+  inference_mode: "causal_forward_filter_only"  # No full-sample smoothing look-ahead
+
+# ------------------------------------------------------------------------------
+# 7. Evaluation Metrics, Baselines, Ablations & Limitations (BM02 Sections 5 & 6)
+# ------------------------------------------------------------------------------
+evaluation:
+  predictive_metrics:
+    - "accuracy"
+    - "f1_macro"
+    - "f1_weighted"
+  investment_metrics:
+    - "cumulative_return"
+    - "annualized_return"
+    - "sharpe_ratio"
+  diagnostic_metrics:
+    - "max_drawdown"
+    - "turnover"
+  baselines:                                    # Subject to PI confirmation (DEC-005)
+    - "buy_and_hold_vnindex"
+    - "buy_and_hold_equal_weight"
+    - "technical_rule_baseline"
+    - "quantitative_ml_baseline"
+    - "single_agent_llm_baseline"
+  ablations:
+    - "no_technical_agent"
+    - "no_fundamental_agent"
+    - "no_news_disclosure_agent"
+    - "no_market_regime"
+    - "no_event_study"
+    - "no_risk_management"
+  limitation_dimensions:
+    - "hallucination"
+    - "information_leakage"
+    - "cost"
+    - "stability"
+
+# ------------------------------------------------------------------------------
+# 8. Approved Budget & Schedule Constraints (BM02 Sections 9 & 10)
+# ------------------------------------------------------------------------------
+budget:
+  currency: "VND"
+  llm_api_vnd: 2000000
+  compute_storage_colab_pro_vnd: 600000
+  total_cap_vnd: 2600000
+  single_batch_human_approval_threshold_vnd: 50000
+
+timeline:
+  "2026-10": { target_pct: 15, focus: "Literature review, 5-10 HOSE stock selection, data schema" }
+  "2026-11": { target_pct: 35, focus: "Data collection/cleaning/alignment, quant features, LLM text extraction" }
+  "2026-12": { target_pct: 50, focus: "Multi-agent architecture design & LLM coordination prototype" }
+  "2027-01": { target_pct: 70, focus: "Market regime module, disclosure Event Study, risk management, 3-class pipeline" }
+  "2027-02": { target_pct: 90, focus: "Leakage audit, chronological backtest, baselines, ablation study" }
+  "2027-03": { target_pct: 95, focus: "Limitation analysis (hallucination, leakage, cost, stability) & report drafting" }
+  "2027-04": { target_pct: 100, focus: "Faculty-level defense, committee revisions, acceptance dossier" }
+  "2027-05": { target_pct: 100, focus: "University-level reporting & award dossier (if applicable)" }
+
+issuer_aliases:
+  VCB:
+  - VCB
+  - Vietcombank
+  - Ngoại thương
+  BID:
+  - BID
+  - BIDV
+  - Đầu tư và Phát triển
+  CTG:
+  - CTG
+  - VietinBank
+  - Công thương
+  MBB:
+  - MBB
+  - MB Bank
+  - Ngân hàng Quân đội
+  - Quân đội
+  ACB:
+  - ACB
+  - Á Châu
+  TCB:
+  - TCB
+  - Techcombank
+  - Kỹ thương
+  VPB:
+  - VPB
+  - VPBank
+  - Việt Nam Thịnh Vượng
+
+# Phase 05 historical integration defaults. Provisional until validation review.
+phase05:
+  window_sessions: 20
+  filter_alpha: 0.2
+  high_volatility_quantile: 0.75
+  trend_band_quantile: 0.5
+  minimum_confidence: 0.6
+  maximum_drawdown: 0.2
+  maximum_concentration: 0.25
+  regime_caps: {bull: 1.0, bear: 0.25, sideways: 0.5}
+  volatility_cap: 0.25
+  # Relative credit factors in architecture.specialist_agents order.
+  credit:
+    bull: [1.2, 1.0, 1.0]
+    bear: [0.8, 1.2, 1.0]
+    sideways: [0.9, 1.0, 1.1]
+    volatile: [0.8, 1.0, 1.2]

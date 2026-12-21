@@ -13,6 +13,10 @@ def get_project_root() -> Path:
 ROOT_DIR = get_project_root()
 CONFIG_DIR = ROOT_DIR / "config"
 CONFIG_PATH = CONFIG_DIR / "config.yaml"
+RESEARCH_CONFIG_DIR = ROOT_DIR / "configs"
+RESEARCH_CONFIG_PATH = RESEARCH_CONFIG_DIR / "research.yaml"
+DOCS_DIR = ROOT_DIR / "docs"
+SCRIPTS_DIR = ROOT_DIR / "scripts"
 DATA_DIR = ROOT_DIR / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
 INTERIM_DATA_DIR = DATA_DIR / "interim"
