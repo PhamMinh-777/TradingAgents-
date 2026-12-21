@@ -119,3 +119,14 @@ Keep postedDate as a candidate only until timezone, disclosure evidence, revisio
   2. Enforce hard **verbatim `citation grounding`** against each `as_of` payload's `allowed_evidence_ids` whitelist; any `malformed_json`, `invalid_schema`, or `ungrounded_citation` is logged for Phase 07 limitation analysis and safely downgraded to `SIDEWAYS` (`confidence = 0.0`).
   3. Export specialist reports directly into Phase 05's `data/processed/validation/votes.parquet` contract (`calendar.parquet`, `risk.parquet`) so Phase 05 executes without schema translation.
   4. Lock `tau = 0.015` (`tau_verified: true` in `configs/research.yaml`) after verifying balanced `train` (`2020–2024`) outcomes (`UP: 3,159 / SIDEWAYS: 2,799 / DOWN: 2,522`).
+
+
+### DEC-012 — Pre-Phase 06 Dataset Release `v2.0.0-pre-phase06-verified` & Remediation Controls
+- **Date**: 2026-12-21 (Pre-Phase 06 Data Quality & Leakage Audit)
+- **Status**: `ACCEPTED`
+- **Context**: Independent audit at `0f9575e` exposed 64 BCTC period/scope/audit mismatches across `train` (`54`) and `validation` (`10`), 16 midnight `00:00:00` HOSE disclosures, 145 covered-warrant notices inside equity news, missing `2024-09`/`2025-11` news months, and unverified `adjustment_basis="unverified_raw"`.
+- **Decision**:
+  1. Enforce strict HOSE category-203 BCTC matching by fiscal period, year, consolidation scope, audit status, and plausible statutory lag (`>=10d` quarterly, `>=45d` annual audited) in `src/data/fundamentals.py`, falling back to conservative `lag45`/`lag90` whenever unverifiable.
+  2. Quarantine all date-only `00:00:00+07:00` HOSE disclosures (`16`) into `rejected_disclosures.parquet` and all covered-warrant derivative rows (`145`) into `rejected_news.parquet` (zero silent deletion).
+  3. Update verified OHLCV `adjustment_basis` metadata to `total_return_back_adjusted_verified_kbs_vci_yf` after 3-source empirical proof (`13/13` cash dividend ex-dates match Yahoo total-return at `2.46 bps` median; `99.59%`/`99.71%` DEC-003 agreement vs VCI) while keeping `DEC-003` and all numerical prices untouched.
+  4. Freeze `train` (`2020–2024`) and `validation` (`2025`) as `dataset_release_v2.json` with SHA-256 checksums; keep `test` (`2026`) strictly locked (`DEC-009`) until PI sign-off on `DEC-005`, `DEC-009`, and `DEC-010`.

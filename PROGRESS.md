@@ -125,3 +125,9 @@ DEC-003 and DEC-004 accepted. See [report](docs/03_feature_and_extraction_report
 - Audited all 8,480 `DEC-003` `train` labels (`2020–2024`) without changing `DEC-003` or touching locked `test` (`2026`): see [docs/03_independent_label_and_data_audit.md](docs/03_independent_label_and_data_audit.md) and `outputs/tables/audit/`.
 - Confirmed 100% calendar/label sync (`8,480` labels + `35` trailing sessions = `8,515` bars; `0` post-listing missing sessions) and `99.5873%` (`8,445/8,480`) exact DEC-003 label agreement against independent VCI OHLCV (`r1` corr `0.999854`, `0` `UP↔DOWN` flips).
 - Surfaced critical fundamental-timestamp look-ahead bug (`6` Q1 filings matched prior-year audited annuals; `21` annual filings matched unaudited Q4s) plus `ex_date=NaN` (`1,531/1,531`) and `2024-09` news gap for remediation prior to Phase 06.
+
+
+## 2026-12-21 | Pre-Phase 06 Data Remediation & Release `v2.0.0-pre-phase06-verified`
+- Completed 7-stage autonomous data quality & leakage remediation (`DEC-012`); see [docs/05b_pre_phase06_remediation_and_readiness.md](docs/05b_pre_phase06_remediation_and_readiness.md) and `outputs/tables/audit/phase06_readiness_matrix.json`.
+- Rebuilt and froze `train` (`2020–2024`) + `validation` (`2025`) with SHA-256 manifest `data/processed/dataset_release_v2.json` (`test` 2026 remains strictly locked). Zero detected PIT/mapping violations across all usable features; `DEC-003` labels 100% invariant (`8,480` train / `1,708` validation).
+- **Stopped cleanly before Phase 06** pending PI sign-off on `DEC-005` (baselines/ablations), `DEC-009` (test acquisition), and `DEC-010` (Phase 05 thresholds).

@@ -35,5 +35,9 @@ def test_leakage_audit_test_isolation_and_temporal_pass():
     by_name = {c["check"]: c for c in res["checks"]}
     assert by_name["test_split_isolation"]["status"] == "PASS"
     assert by_name["temporal_and_scaling_leakage"]["status"] == "PASS"
+    assert by_name["fundamental_pit_and_restatements"]["details"]["total_pit_or_mapping_violations"] == 0
+    assert by_name["fundamental_pit_and_restatements"]["status"] in ("PASS", "PARTIAL")
+    assert by_name["news_and_disclosures_pit_availability"]["status"] == "PASS"
+    assert by_name["news_and_disclosures_pit_availability"]["details"]["total_violations"] == 0
     assert by_name["llm_memory_and_grounding_controls"]["status"] in ("PASS", "PARTIAL")
     assert by_name["market_upgrade_features_pit"]["status"] == "NOT APPLICABLE"
