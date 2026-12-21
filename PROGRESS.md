@@ -119,3 +119,9 @@ DEC-003 and DEC-004 accepted. See [report](docs/03_feature_and_extraction_report
 ## 2026-12-15 | Phase 02 production promotion (`train` 2020–2024 & `validation` 2025)
 - `DEC-008` accepted; `test` (`2026-01-01..2026-09-30`) remains strictly locked (`DEC-009`).
 - Promoted all 7 verified tables (`ohlcv_long`, `vnindex`, `sessions`, `fundamentals`, `disclosures`, `corporate_events`, `news`) into `data/processed/train/` and `data/processed/validation/` (`data/processed/phase02_manifest.json`), updated `outputs/tables/{data_quality,fundamentals_coverage,events_coverage,news_coverage,hose_candidate_coverage,hose_candidate_quality}.csv` and `outputs/figures/{hose_candidate_coverage,news_coverage_heatmap}.png`, and verified zero-error execution in Phase 03 (`verify_tau`, `technical`, `banking`) and Phase 05 (`Detector.fit`, `Event Study study`).
+
+
+## 2026-12-21 | Independent 5-pillar `train` label & data audit
+- Audited all 8,480 `DEC-003` `train` labels (`2020–2024`) without changing `DEC-003` or touching locked `test` (`2026`): see [docs/03_independent_label_and_data_audit.md](docs/03_independent_label_and_data_audit.md) and `outputs/tables/audit/`.
+- Confirmed 100% calendar/label sync (`8,480` labels + `35` trailing sessions = `8,515` bars; `0` post-listing missing sessions) and `99.5873%` (`8,445/8,480`) exact DEC-003 label agreement against independent VCI OHLCV (`r1` corr `0.999854`, `0` `UP↔DOWN` flips).
+- Surfaced critical fundamental-timestamp look-ahead bug (`6` Q1 filings matched prior-year audited annuals; `21` annual filings matched unaudited Q4s) plus `ex_date=NaN` (`1,531/1,531`) and `2024-09` news gap for remediation prior to Phase 06.
