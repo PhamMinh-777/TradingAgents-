@@ -104,6 +104,8 @@ def _validate_hose_item(
     dt = pd.to_datetime(int(posted_epoch), unit="s", utc=True).tz_convert(ZONE)
     if dt != expected_dt or not (start <= dt <= end):
         raise ValueError("timestamp mismatch")
+    if dt.hour == 0 and dt.minute == 0 and dt.second == 0:
+        raise ValueError("date_only_midnight_timestamp")
 
     min_hose_date: Optional[date] = HOSE_LISTING_DATES.get(expected_ticker)
     if min_hose_date is not None and dt.date() < min_hose_date:

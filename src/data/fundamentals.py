@@ -545,6 +545,146 @@ def _parse_fiscal_period_meta(fiscal_period: str) -> Tuple[pd.Timestamp, str, bo
     raise ValueError(f"Unrecognized fiscal_period format: {fiscal_period}")
 
 
+def _normalize_ascii_vi(text: object) -> str:
+    """Normalize Vietnamese text to lowercase ASCII for deterministic disclosure matching."""
+    import unicodedata
+
+    raw = str(text or "").replace("đ", "d").replace("Đ", "D")
+    nfkd = unicodedata.normalize("NFKD", raw)
+    stripped = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", stripped).strip().lower()
+
+
+def _strip_hose_date_prefix(ascii_text: str) -> str:
+    """Remove leading HOSE filename upload date tokens (e.g., '20240401_20240329 - ') before year matching."""
+    return re.sub(r"^\s*\d{8}(?:_\d{8})?\s*[-–:_]?\s*", "", ascii_text)
+
+
+def _match_bctc_disclosure(
+    cat203: pd.DataFrame,
+    *,
+    ticker: str,
+    period_end: pd.Timestamp,
+    freq: str,
+    scope: str,
+    audited: bool,
+    lag_days: int,
+) -> Optional[pd.Series]:
+    """
+    Strictly match a verified HOSE category-203 financial statement disclosure by:
+    - exact ticker
+    - plausible publication lag window (>=10d quarterly, >=45d annual audited)
+    - non-midnight intraday/after-close clock timestamp
+    - exact consolidation scope (consolidated vs separate/standalone)
+    - exact fiscal period, year, and audit status (never matching prior-year audited annual to Q1,
+      and never matching unaudited Q4 to audited annual)
+    - excluding non-statement notices (explanation-only, CAR ratio, audit contract, revisions)
+    """
+    if cat203.empty:
+        return None
+    from src.data.phase02 import ZONE
+
+    min_lag = 45 if (freq == "annual" and audited) else 10
+    lo_bound = pd.Timestamp(period_end.date(), tz=ZONE) + pd.Timedelta(days=min_lag)
+    hi_bound = pd.Timestamp(period_end.date(), tz=ZONE) + pd.Timedelta(days=lag_days + 15)
+
+    sub = cat203[
+        (cat203["ticker"] == ticker)
+        & (cat203["published_at"] >= lo_bound)
+        & (cat203["published_at"] <= hi_bound)
+    ]
+    if sub.empty:
+        return None
+
+    yr = period_end.year
+    yr2 = str(yr)[-2:]
+    q_map = {3: 1, 6: 2, 9: 3, 12: 4}
+    q = q_map[period_end.month]
+    roman_map = {1: "i", 2: "ii", 3: "iii", 4: "iv"}
+    q_roman = roman_map[q]
+
+    def _has_quarter_marker(txt: str, q_num: int) -> bool:
+        rom = roman_map[q_num]
+        pat = (
+            rf"(?:quy\s*0?{q_num}(?!\d)|quy\s*{rom}\b|"
+            rf"(?<![a-z0-9])q\.?\s*0?{q_num}(?:[^0-9]|$)|"
+            rf"(?<![a-z0-9])q\.?\s*{rom}\b|"
+            rf"(?<![0-9]){q_num}q\s*{yr2}\b)"
+        )
+        return bool(re.search(pat, txt))
+
+    valid_rows = []
+    for _, row in sub.sort_values("published_at").iterrows():
+        pub = pd.Timestamp(row["published_at"])
+        if pub.hour == 0 and pub.minute == 0 and pub.second == 0:
+            continue
+
+        title_ascii = _normalize_ascii_vi(row.get("title", ""))
+        body_ascii = _normalize_ascii_vi(row.get("body", ""))
+        combined = f"{title_ascii} {body_ascii}".strip()
+        title_no_prefix = _strip_hose_date_prefix(title_ascii)
+        combined_no_prefix = f"{title_no_prefix} {body_ascii}".strip()
+
+        # Exclude non-BCTC / non-primary filings
+        if re.search(r"ty le an toan von|an toan von|hop dong kiem toan|ky ket hop dong|dinh chinh|thay the", title_no_prefix):
+            continue
+        if re.search(r"giai trinh", title_no_prefix) and not re.search(r"bctc|bao cao tai chinh|financial statement", title_no_prefix):
+            continue
+        if not re.search(r"bctc|bao cao tai chinh|financial statement", combined_no_prefix):
+            continue
+
+        # Consolidation scope enforcement
+        has_cons = bool(re.search(r"hop nhat|\bhn\b|consolidated", combined_no_prefix))
+        has_sep = bool(re.search(r"rieng le|cong ty me|cty me|\brl\b|\brieng\b|separate|parent", combined_no_prefix))
+        if scope == "consolidated":
+            if not has_cons:
+                continue
+            if has_sep and not re.search(r"hop nhat|\bhn\b|consolidated", title_no_prefix):
+                continue
+        elif scope == "separate":
+            if not has_sep:
+                continue
+
+        # Year consistency check on stripped title/body
+        years_found = set(re.findall(r"(?<!\d)(20[1-3]\d)(?!\d)", combined_no_prefix))
+        if years_found and str(yr) not in years_found:
+            continue
+
+        has_audited_kw = bool(re.search(r"kiem toan|audited|\bkt\b", combined_no_prefix))
+        has_any_q = any(_has_quarter_marker(combined_no_prefix, k) for k in (1, 2, 3, 4))
+        has_half_year = bool(re.search(r"ban nien|6\s*thang|giua nien do", combined_no_prefix))
+
+        if freq == "annual":
+            # Audited annual MUST NOT be an unaudited quarterly/Q4 or half-year report
+            if has_any_q or has_half_year:
+                continue
+            has_annual_marker = bool(
+                has_audited_kw
+                or re.search(rf"\bye\s*{yr2}\b|\bfy\s*{yr2}\b|\bnam\s*{yr}\b|\bhn\s*{yr}\b|hop nhat\s*{yr}\b", combined_no_prefix)
+            )
+            if not has_annual_marker:
+                continue
+            if audited and not (has_audited_kw or re.search(rf"\bye\s*{yr2}\b|\bfy\s*{yr2}\b|hop nhat\s*{yr}\b|\bhn\s*{yr}\b", title_no_prefix)):
+                continue
+        else:
+            # Quarterly: must match exact quarter q (or semi-annual for Q2) and NOT match another quarter
+            other_qs = [k for k in (1, 2, 3, 4) if k != q]
+            if any(_has_quarter_marker(combined_no_prefix, k) for k in other_qs):
+                continue
+            matches_this_q = _has_quarter_marker(combined_no_prefix, q) or (q == 2 and has_half_year)
+            if not matches_this_q:
+                continue
+            # Never match an audited annual report to a quarterly statement
+            if has_audited_kw and not (matches_this_q and re.search(r"soat xet|ban nien|6\s*thang", combined_no_prefix)):
+                continue
+
+        valid_rows.append(row)
+
+    if not valid_rows:
+        return None
+    return valid_rows[0]
+
+
 def normalize_banking_statements(
     df_long: pd.DataFrame,
     *,
@@ -579,6 +719,9 @@ def normalize_banking_statements(
         elif "event_type" in valid_disc.columns:
             cat203 = valid_disc[valid_disc["event_type"] == "earnings"].copy()
 
+    # Cache per-(ticker, period_end, freq, scope, audited) filing lookup for speed & determinism
+    match_cache: Dict[Tuple[str, pd.Timestamp, str, str, bool], Optional[pd.Series]] = {}
+
     rows = []
     for r in df_long.to_dict("records"):
         ticker = str(r["ticker"]).strip().upper()
@@ -606,16 +749,19 @@ def normalize_banking_statements(
         pub_dt = pd.NaT
 
         if not cat203.empty:
-            # Match earliest verified category-203 notice for this ticker published in (period_end, period_end + lag_days + 15d]
-            hi_bound = pd.Timestamp(period_end.date(), tz=ZONE) + pd.Timedelta(days=lag_days + 15)
-            lo_bound = pd.Timestamp(period_end.date(), tz=ZONE) + pd.Timedelta(days=1)
-            matches = cat203[
-                (cat203["ticker"] == ticker)
-                & (cat203["published_at"] >= lo_bound)
-                & (cat203["published_at"] <= hi_bound)
-            ]
-            if not matches.empty:
-                first_filing = matches.sort_values("published_at").iloc[0]
+            cache_key = (ticker, period_end, freq, scope, audited)
+            if cache_key not in match_cache:
+                match_cache[cache_key] = _match_bctc_disclosure(
+                    cat203,
+                    ticker=ticker,
+                    period_end=period_end,
+                    freq=freq,
+                    scope=scope,
+                    audited=audited,
+                    lag_days=lag_days,
+                )
+            first_filing = match_cache[cache_key]
+            if first_filing is not None:
                 pub_dt = first_filing["published_at"]
                 avail_dt = pub_dt
                 avail_method = "verified"

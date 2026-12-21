@@ -107,3 +107,90 @@ def test_get_fundamentals_point_in_time():
     after_q2 = get_fundamentals("VCB", as_of="2023-08-16", fund_df=df)
     assert len(after_q2) == 2
     assert set(after_q2["fiscal_period"]) == {"2023Q1", "2023Q2"}
+
+
+
+def test_strict_bctc_matching_blocks_cross_period_and_standalone_leaks():
+    """Regression test for the 64 historical BCTC matching bugs caught in independent audit."""
+    from src.data.fundamentals import normalize_banking_statements, standardize_statements_to_long
+    from src.data.phase02 import ZONE
+
+    raw_q1_and_ann = pd.DataFrame([
+        dict(report_period="2023Q1", item_id="bsa53", item_value=1000.0, item_unit="VND"),
+        dict(report_period="2022", item_id="bsa53", item_value=950.0, item_unit="VND"),
+    ])
+    long_df = standardize_statements_to_long("VCB", raw_q1_and_ann, "balance")
+
+    disclosures = pd.DataFrame([
+        # Wrong match traps:
+        # 1. Unaudited Q4 2022 standalone & consolidated in Jan 2023 (must NOT match annual 2022!)
+        dict(
+            ticker="VCB", disclosure_id="101", category=203, event_type="earnings",
+            title="20230125_20230125 - VCB - BCTC hop nhat Q4.2022.pdf", body="",
+            published_at=pd.Timestamp("2023-01-25 18:00:00", tz=ZONE),
+            source_url="https://api.hsx.vn/101", raw_sha256="a" * 64,
+        ),
+        # 2. Audited annual 2022 published Apr 3, 2023 (MUST match annual 2022, MUST NOT match Q1 2023!)
+        dict(
+            ticker="VCB", disclosure_id="102", category=203, event_type="earnings",
+            title="20230403_20230331 - VCB - BCTC HN nam 2022 da kiem toan.pdf", body="",
+            published_at=pd.Timestamp("2023-04-03 20:31:51", tz=ZONE),
+            source_url="https://api.hsx.vn/102", raw_sha256="b" * 64,
+        ),
+        # 3. Standalone Q1 2023 on Apr 20 (must NOT match consolidated Q1 2023!)
+        dict(
+            ticker="VCB", disclosure_id="103", category=203, event_type="earnings",
+            title="20230420_20230420 - VCB - BCTC rieng le Quy 1 nam 2023.pdf", body="",
+            published_at=pd.Timestamp("2023-04-20 17:00:00", tz=ZONE),
+            source_url="https://api.hsx.vn/103", raw_sha256="c" * 64,
+        ),
+        # 4. Consolidated Q1 2023 on Apr 26 (MUST match consolidated Q1 2023!)
+        dict(
+            ticker="VCB", disclosure_id="104", category=203, event_type="earnings",
+            title="20230426_20230426 - VCB - BCTC hop nhat Quy 1 nam 2023.pdf", body="",
+            published_at=pd.Timestamp("2023-04-26 19:00:00", tz=ZONE),
+            source_url="https://api.hsx.vn/104", raw_sha256="d" * 64,
+        ),
+    ])
+
+    norm = normalize_banking_statements(
+        long_df, as_of="2023-12-31T23:59:59+07:00", disclosures_df=disclosures
+    )
+    ann_row = norm[norm["frequency"] == "annual"].iloc[0]
+    q1_row = norm[norm["frequency"] == "quarter"].iloc[0]
+
+    assert ann_row["disclosure_id"] == "102"
+    assert ann_row["availability_method"] == "verified"
+    assert ann_row["available_date"] == pd.Timestamp("2023-04-03 20:31:51", tz=ZONE)
+
+    assert q1_row["disclosure_id"] == "104"
+    assert q1_row["availability_method"] == "verified"
+    assert q1_row["available_date"] == pd.Timestamp("2023-04-26 19:00:00", tz=ZONE)
+
+
+def test_hose_midnight_disclosure_quarantined():
+    """Date-only 00:00:00+07:00 HOSE timestamps must be rejected as unverifiable intraday."""
+    from src.data.disclosures import _validate_hose_item
+    from src.data.phase02 import ZONE
+
+    midnight_dt = pd.Timestamp("2024-07-13 00:00:00", tz=ZONE)
+    item = {
+        "id": 1714462,
+        "code": "MBB",
+        "postedDate": int(midnight_dt.timestamp()),
+        "createdDate": int(midnight_dt.timestamp()),
+        "approvedDate": int(midnight_dt.timestamp()),
+        "updatedDate": None,
+        "deleted": 0,
+        "catId": 343,
+        "summary": "<p>Test</p>",
+    }
+    with pytest.raises(ValueError, match="date_only_midnight_timestamp"):
+        _validate_hose_item(
+            item,
+            expected_id=1714462,
+            expected_ticker="MBB",
+            expected_dt=midnight_dt,
+            start=pd.Timestamp("2020-01-01 00:00:00", tz=ZONE),
+            end=pd.Timestamp("2024-12-31 23:59:59", tz=ZONE),
+        )
