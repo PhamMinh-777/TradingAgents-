@@ -74,6 +74,7 @@ def classify_event_type(raw_type: str, raw_text: str) -> str:
         "phát hành" in combined
         or "chào bán" in combined
         or "quyền mua" in combined
+        or ("bán ưu đãi" in combined and ("cổ phiếu" in combined or "cổ phần" in combined))
         or "issuance" in combined
     ) and "trả cổ tức" not in combined and "thưởng cổ phiếu" not in combined:
         return "issuance"

@@ -9,16 +9,16 @@ from typing import Any
 import pandas as pd
 
 from src.agents.orchestrator import MultiAgentPipeline
-from src.agents.schemas import SPECIALIST_AGENTS
-from src.data.phase02 import ZONE
+from src.data.phase02 import ZONE, eligible
 from src.eventstudy.market import priors as event_study_priors, study as event_study_run
 from src.features.pipeline import fit_scaler, targets, technical
 from src.regime.causal import Detector
+from src.reporting.validation import summarize_validation
 from src.utils.config import load_research_config
 from src.utils.paths import ROOT_DIR
 
 
-def _load_extracted_signals(root: Path) -> pd.DataFrame | None:
+def _load_extracted_signals(root: Path, *, as_of) -> pd.DataFrame | None:
     folder = root / "outputs" / "tables" / "phase03"
     if not folder.exists():
         return None
@@ -27,12 +27,14 @@ def _load_extracted_signals(root: Path) -> pd.DataFrame | None:
         if p.name.startswith("candidate_titles"):
             continue
         df = pd.read_parquet(p)
+        if "candidate_only" in df and df["candidate_only"].any():
+            continue
         if {"source_id", "evidence_time", "status"}.issubset(df.columns):
-            frames.append(df)
+            frames.append(eligible(df, "evidence_time", as_of=as_of))
     if not frames:
         return None
     combined = pd.concat(frames, ignore_index=True)
-    return combined.drop_duplicates(subset=["source_id"], keep="last")
+    return combined.drop_duplicates(subset=["source_id", "evidence_time"], keep="last")
 
 
 def _build_reference_risk_rows(
@@ -71,9 +73,9 @@ def _build_reference_risk_rows(
 def run_phase04(
     *,
     root: Path = ROOT_DIR,
-    start_date: str = "2025-01-01",
-    end_date: str = "2025-12-31",
-    step_sessions: int = 5,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    step_sessions: int | None = None,
     limit_dates: int | None = None,
     tickers: list[str] | None = None,
     export_phase05: bool = True,
@@ -83,15 +85,22 @@ def run_phase04(
     base = root / cfg["data"]["processed_dir"]
     all_tickers = cfg["tickers"]["state_owned"] + cfg["tickers"]["private"]
     selected_tickers = tickers or all_tickers
+    if len(set(selected_tickers)) != len(selected_tickers) or not set(selected_tickers) <= set(all_tickers):
+        raise ValueError("Expected unique approved tickers")
+    if step_sessions is None:
+        step_sessions = cfg["trading"]["decision_every_n_days"]
+    if step_sessions < 1:
+        raise ValueError("Expected positive step_sessions")
 
     val_start = pd.Timestamp(cfg["dates"]["splits"]["validation"]["start"], tz=ZONE)
     test_start = pd.Timestamp(cfg["dates"]["splits"]["test"]["start"], tz=ZONE)
-    req_start = pd.Timestamp(start_date, tz=ZONE)
-    req_end = pd.Timestamp(end_date, tz=ZONE) + pd.Timedelta(hours=23, minutes=59, seconds=59)
+    validation = cfg["dates"]["splits"]["validation"]
+    req_start = pd.Timestamp(start_date or validation["start"], tz=ZONE)
+    req_end = pd.Timestamp(end_date or validation["end"], tz=ZONE) + pd.Timedelta(hours=23, minutes=59, seconds=59)
     if req_end >= test_start:
-        raise ValueError("Phase 04 cannot run on locked test split (>= 2026-01-01)")
-    if req_start < val_start:
-        raise ValueError("Use validation split dates (>= 2025-01-01) for Phase 04 validation prototype")
+        raise ValueError("Phase 04 cannot run on locked test split")
+    if not val_start <= req_start <= req_end:
+        raise ValueError("Use chronological validation dates")
 
     # Load isolated train + validation partitions (never touches test)
     bars_train = pd.read_parquet(base / "train" / "ohlcv_long.parquet")
@@ -122,7 +131,7 @@ def run_phase04(
         pd.read_parquet(base / "validation" / "news.parquet"),
     ], ignore_index=True)
 
-    extracted_signals = _load_extracted_signals(root)
+    extracted_signals = _load_extracted_signals(root, as_of=req_end)
 
     # Fit strictly causal train-only Regime Detector & Event Study table (cutoff <= 2024-12-31)
     train_cutoff = cfg["dates"]["splits"]["train"]["end"] + "T23:59:59+07:00"
@@ -200,13 +209,7 @@ def run_phase04(
     # Compute offline validation ground-truth labels strictly within validation for diagnostic audit
     val_end_cutoff = cfg["dates"]["splits"]["validation"]["end"] + "T23:59:59+07:00"
     val_targets = targets(bars_val, sess_val, as_of=val_end_cutoff)
-    val_targets["date_key"] = pd.to_datetime(val_targets["trade_date"]).dt.date
-    target_map = {
-        (r.ticker, r.date_key): r.label for r in val_targets.itertuples()
-    }
-    for rec in decisions:
-        dkey = pd.Timestamp(rec["as_of"]).date()
-        rec["realized_label"] = target_map.get((rec["ticker"], dkey))
+    decisions, diagnostics = summarize_validation(decisions, val_targets, as_of=val_end_cutoff)
 
     out_dir = root / "outputs" / "tables" / "phase04"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -220,6 +223,7 @@ def run_phase04(
             "as_of": r["as_of"],
             "trend_class": r["trend_class"],
             "realized_label": r["realized_label"],
+            "realized_at": r["realized_at"],
             "confidence": r["confidence"],
             "coordinator_audit_status": r["coordinator_audit_status"],
             "coordinator_fallback_used": r["coordinator_fallback_used"],
@@ -240,47 +244,18 @@ def run_phase04(
     dec_df.to_csv(out_dir / "decisions.csv", index=False, encoding="utf-8-sig")
 
     # Audit & diagnostic summary
-    total_agent_calls = len(decisions) * 4
-    all_statuses = (
-        [r["coordinator_audit_status"] for r in decisions]
-        + [r["specialist_audit_statuses"][role] for r in decisions for role in SPECIALIST_AGENTS]
-    )
-    status_counts = pd.Series(all_statuses).value_counts().reindex(
-        ["valid", "ungrounded_citation", "invalid_schema", "malformed_json"], fill_value=0
-    )
-    eval_df = dec_df.dropna(subset=["realized_label"])
-    val_accuracy = float((eval_df["trend_class"] == eval_df["realized_label"]).mean()) if len(eval_df) else None
-
     summary = {
-        "split": "validation",
+        **diagnostics,
         "start_decision_at": decision_dates[0].isoformat(),
         "end_decision_at": decision_dates[-1].isoformat(),
         "decision_sessions": len(decision_dates),
         "tickers": selected_tickers,
-        "total_decisions": len(decisions),
-        "total_llm_calls": total_agent_calls,
-        "cache_hits": int(dec_df["cache_hits"].sum()),
         "total_input_tokens": int(dec_df["total_input_tokens"].sum()),
         "total_output_tokens": int(dec_df["total_output_tokens"].sum()),
         "total_latency_s": round(float(dec_df["total_latency_s"].sum()), 2),
         "api_cost_vnd": 0,
-        "audit_status_counts": {k: int(v) for k, v in status_counts.items()},
-        "valid_grounded_rate": round(float(status_counts["valid"] / total_agent_calls), 4),
-        "ungrounded_citation_rate": round(float(status_counts["ungrounded_citation"] / total_agent_calls), 4),
-        "invalid_schema_rate": round(float(status_counts["invalid_schema"] / total_agent_calls), 4),
-        "malformed_json_rate": round(float(status_counts["malformed_json"] / total_agent_calls), 4),
         "predicted_class_distribution": dec_df["trend_class"].value_counts().to_dict(),
-        "evaluated_decisions_with_realized_label": int(len(eval_df)),
-        "diagnostic_validation_accuracy": round(val_accuracy, 4) if val_accuracy is not None else None,
     }
-    (out_dir / "audit_summary.json").write_text(
-        json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
-    pd.DataFrame([
-        {"metric": k, "value": json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v}
-        for k, v in summary.items()
-    ]).to_csv(out_dir / "audit_summary.csv", index=False, encoding="utf-8-sig")
-
     if export_phase05 and set(selected_tickers) == set(all_tickers):
         val_dir = base / "validation"
         votes_df = pd.DataFrame(all_votes)
@@ -294,9 +269,14 @@ def run_phase04(
             "validation/calendar.parquet",
             "validation/risk.parquet",
         ]
-        (out_dir / "audit_summary.json").write_text(
-            json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+
+    (out_dir / "audit_summary.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8"
+    )
+    pd.DataFrame([
+        {"metric": k, "value": json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v}
+        for k, v in summary.items()
+    ]).to_csv(out_dir / "audit_summary.csv", index=False, encoding="utf-8-sig")
 
     print("PHASE04_SUMMARY:", json.dumps(summary, ensure_ascii=False))
     return summary
@@ -304,9 +284,9 @@ def run_phase04(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--start", default="2025-01-01", help="Validation start date (YYYY-MM-DD)")
-    parser.add_argument("--end", default="2025-12-31", help="Validation end date (YYYY-MM-DD)")
-    parser.add_argument("--step-sessions", type=int, default=5, help="Decision cadence in trading sessions")
+    parser.add_argument("--start", help="Validation start date (YYYY-MM-DD)")
+    parser.add_argument("--end", help="Validation end date (YYYY-MM-DD)")
+    parser.add_argument("--step-sessions", type=int, help="Decision cadence in trading sessions")
     parser.add_argument("--limit-dates", type=int, default=None, help="Limit number of decision dates (0/None = all)")
     parser.add_argument("--tickers", nargs="*", default=None, help="Optional subset of approved HOSE tickers")
     parser.add_argument("--no-export-phase05", action="store_true", help="Do not export votes/calendar/risk parquets")

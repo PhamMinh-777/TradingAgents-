@@ -21,6 +21,8 @@ Strictly governed by `materials/BM/BM02.docx` (Form `TT/P.QLPTKHCN/13/BM02`):
 
 ---
 
+See the [selective integration guide](docs/04_selective_integration.md) for checkpointed extraction, validation metrics and offline replay of saved Phase 04 decisions.
+
 ## 2. Repository Structure
 
 ```text

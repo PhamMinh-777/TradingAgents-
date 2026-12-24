@@ -2,7 +2,6 @@
 import argparse
 import hashlib
 import json
-import time
 from pathlib import Path
 
 import pandas as pd
@@ -11,6 +10,7 @@ import yaml
 from pydantic import ValidationError
 
 from src.data.phase02 import eligible, window
+from src.llm.extraction_batch import checkpoint_requests
 from src.llm.schemas import Signal
 from src.utils.config import load_research_config
 from src.utils.paths import ROOT_DIR
@@ -41,10 +41,14 @@ def estimate(requests_list, out_tokens, rates=None):
                 pause=cost > load_research_config()["budget"]["single_batch_human_approval_threshold_vnd"])
 
 
-def run(path, *, as_of, candidates=False, limit=3, execute=False, output=None, quiet=False):
+def run(path, *, as_of, candidates=False, limit=3, execute=False, output=None, quiet=False, workers=1):
     cfg = load_research_config()
     llm = cfg["llm"]
     _, cutoff = window(as_of)
+    if not 1 <= workers <= 4:
+        raise ValueError("Use 1 to 4 local extraction workers")
+    if any(part.casefold() == "test" for p in (path, output) if p for part in Path(p).resolve().parts):
+        raise ValueError("Test remains locked")
     if (limit is not None and limit < 0) or llm["provider"] != "ollama" or llm["temperature"] != 0 or llm["paid_enabled"]:
         raise ValueError("Non-negative limit and deterministic local mode required")
     col = "posted_at_candidate" if candidates else "published_at"
@@ -59,7 +63,8 @@ def run(path, *, as_of, candidates=False, limit=3, execute=False, output=None, q
     jobs = []
     for row in df.to_dict("records"):
         if not candidates and (row.get("status") == "pending_verification"
-                               or not row.get("raw_sha256") or not row.get("source_id")):
+                               or any(pd.isna(row.get(k)) or not str(row[k]).strip()
+                                      for k in ("raw_sha256", "source_id"))):
             raise ValueError("Verified provenance required")
         text = row["title"] if candidates else row["title"] + "\n" + row["body"]
         if not text.strip() or len(text.encode()) > 15000:
@@ -71,35 +76,31 @@ def run(path, *, as_of, candidates=False, limit=3, execute=False, output=None, q
                         runtime=llm["runtime_version"], request=payload)
         key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         jobs.append((row, text, identity, cache / (key + ".json")))
-    misses = {file: meta["request"] for _, _, meta, file in jobs if not file.exists()}
-    budget = estimate(list(misses.values()), 320)
-    print(dict(rows=len(jobs), uncached=len(misses), **budget), flush=True)
+    misses = {file: meta for _, _, meta, file in jobs if not file.exists()}
+    budget = estimate([meta["request"] for meta in misses.values()], 320)
+    print(dict(rows=len(jobs), uncached=len(misses), workers=workers, **budget), flush=True)
     if not execute or budget["pause"]:
         return
     cache.mkdir(parents=True, exist_ok=True)
-    session = requests.Session()
-    session.trust_env = False
     if misses:
-        tags = session.get(HOST + "/api/tags", timeout=10).json()["models"]
-        if not any(m["name"] == model and m["digest"] == llm["model_digest"] for m in tags):
-            raise ValueError("Model version mismatch")
-        if session.get(HOST + "/api/version", timeout=10).json()["version"] != llm["runtime_version"]:
-            raise ValueError("Runtime version mismatch")
+        with requests.Session() as session:
+            session.trust_env = False
+            tags = session.get(HOST + "/api/tags", timeout=10).json()["models"]
+            if not any(m["name"] == model and m["digest"] == llm["model_digest"] for m in tags):
+                raise ValueError("Model version mismatch")
+            if session.get(HOST + "/api/version", timeout=10).json()["version"] != llm["runtime_version"]:
+                raise ValueError("Runtime version mismatch")
     results = []
-    for row, text, identity, file in jobs:
-        hit = file.exists()
-        if hit:
-            record = json.loads(file.read_text(encoding="utf8"))
-            if record["identity"] != identity:
-                raise ValueError("Cache metadata mismatch")
-        else:
-            start = time.monotonic()
-            response = session.post(HOST + "/api/generate", json=identity["request"], timeout=240)
-            response.raise_for_status()
-            record = dict(identity=identity, latency_s=time.monotonic()-start, response=response.json())
-            tmp = file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf8")
-            tmp.replace(file)
+    retries = set()
+    batch_size = 4 * workers
+    for index, (row, text, identity, file) in enumerate(jobs):
+        if index % batch_size == 0:
+            batch = {f: misses[f] for _, _, _, f in jobs[index:index + batch_size] if f in misses}
+            retries.update(checkpoint_requests(batch, host=HOST, workers=workers))
+        hit = misses.pop(file, None) is None
+        record = json.loads(file.read_text(encoding="utf8"))
+        if record["identity"] != identity:
+            raise ValueError("Cache metadata mismatch")
         reply = record["response"]
         status, fields = validate(reply.get("response"), text)
         ticker_val = row.get("ticker")
@@ -112,6 +113,7 @@ def run(path, *, as_of, candidates=False, limit=3, execute=False, output=None, q
                             ticker=str(ticker_val) if ticker_val is not None else "",
                             title=str(row.get("title", "")),
                             evidence_time=row[col], status=status, cache_hit=hit, key=file.stem,
+                            candidate_only=candidates, transport_retry=file in retries and not hit,
                             input_tokens=reply.get("prompt_eval_count"), output_tokens=reply.get("eval_count"),
                             latency_s=record["latency_s"], **fields))
         if not quiet:
@@ -134,7 +136,7 @@ def run(path, *, as_of, candidates=False, limit=3, execute=False, output=None, q
     metrics = dict(schema_pass_rate=float((counts.valid + counts.unsupported_span) / len(table)),
                    unsupported_evidence_rate=float(counts.unsupported_span / len(table)),
                    malformed_json_rate=float(counts.malformed_json / len(table)),
-                   cache_hits=int(table.cache_hit.sum()), estimated=budget,
+                   cache_hits=int(table.cache_hit.sum()), transport_retries=len(retries), estimated=budget,
                    local_seconds=sum(r["latency_s"] for r in results if not r["cache_hit"]))
     with (folder / (name + ".jsonl")).open("a", encoding="utf8") as log:
         log.write(json.dumps(metrics) + "\n")
@@ -149,6 +151,8 @@ if __name__ == "__main__":
     parser.add_argument("--limit", type=int, default=3, help="Max rows to process (0 = all eligible)")
     parser.add_argument("--candidates", action="store_true")
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--workers", type=int, choices=range(1, 5), default=1,
+                        help="Independent local Ollama requests in parallel (default 1)")
     parser.add_argument("--output", type=Path, default=None, help="Optional stable parquet output path")
     parser.add_argument("--quiet", action="store_true", help="Print progress every 10 rows")
     args = parser.parse_args()

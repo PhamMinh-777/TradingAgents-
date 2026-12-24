@@ -1,7 +1,13 @@
 # PROGRESS.md — Research Execution Checklist & Status
 
 > **Current Active Phase**: **December Milestone (`12/2026` — 50%) Completed**. Phases 00–04 completed on `train` + `validation` (`test` 2026 remains strictly locked per `DEC-009`), with Phase 05 end-to-end integration verified on real January 2025 validation traces (`28` decisions). Ready for full-year 2025 validation expansion and Phase 06 preparation upon human review.
-> **Last Updated**: 2026-12-21
+> **Last Updated**: 2026-12-24
+
+## 2026-12-24 | Selective integration and validation replay
+
+- Integrated independent local extraction workers, per-request recovery, role-level audit, three-class scoring and paired validation comparisons. [Integration guide](docs/04_selective_integration.md).
+- Verified 93 offline tests. Replayed the 28 saved January 2025 decisions against the two checksum-verified validation inputs. Accuracy was 6/28, macro F1 0.205683 and weighted F1 0.207757. There were 18 invalid schemas among 112 recorded calls, 8 fundamental and 10 news/disclosure. These are historical prototype diagnostics only. The archived prompt version was not verified.
+- No new inference, dataset promotion, official ablation or held-out evaluation. Phase completion and approval gates are unchanged.
 
 ---
 

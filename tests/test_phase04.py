@@ -230,6 +230,7 @@ def test_orchestrator_caching_grounding_fallback_and_test_lock(tmp_path):
     )
     assert len(calls) == 4
     assert rec1["cache_hits"] == 0
+    assert rec1["uncached_usage"]["input_tokens"] == 400
     assert rec1["trend_class"] == "UP"
     assert rec1["coordinator_audit_status"] == "valid"
     assert rec1["specialist_audit_statuses"]["news_disclosure_analyst"] == "ungrounded_citation"
@@ -244,6 +245,7 @@ def test_orchestrator_caching_grounding_fallback_and_test_lock(tmp_path):
     )
     assert len(calls) == 4
     assert rec2["cache_hits"] == 4
+    assert rec2["uncached_usage"] == {"input_tokens": 0, "output_tokens": 0, "latency_s": 0}
     assert rec2["trend_class"] == rec1["trend_class"]
 
 
@@ -297,3 +299,31 @@ def test_phase04_votes_integrate_directly_with_phase05(tmp_path):
     assert trace["label"] == "UP"
     assert trace["risk_flags"] == []
     assert set(trace["evidence"].keys()) == {"technical_analyst", "fundamental_analyst", "news_disclosure_analyst"}
+
+
+def test_validation_cli_exports_diagnostics_for_all_fallbacks(tmp_path, monkeypatch):
+    from scripts import run_phase04 as runner
+
+    bars, sessions, index, fundamentals, disclosures, news, _ = _synthetic_market_fixtures()
+    for split, year in (("train", 2024), ("validation", 2025)):
+        folder = tmp_path / "data/processed" / split
+        folder.mkdir(parents=True)
+        for name, frame, column in [
+            ("ohlcv_long", bars, "available_at"), ("sessions", sessions, "session_close"),
+            ("vnindex", index, "available_at"), ("fundamentals", fundamentals, "available_date"),
+            ("disclosures", disclosures, "published_at"), ("news", news, "published_at"),
+        ]:
+            frame[frame[column].dt.year == year].to_parquet(folder / f"{name}.parquet", index=False)
+
+    llm = LocalAgentLLM(cache_dir=tmp_path / "cache", llm_callable=lambda _: {
+        "response": "{", "prompt_eval_count": 11, "eval_count": 1,
+    })
+    monkeypatch.setattr(runner, "MultiAgentPipeline", lambda **kwargs: MultiAgentPipeline(llm=llm))
+    result = runner.run_phase04(root=tmp_path, limit_dates=1, tickers=["VCB"], export_phase05=False)
+    assert result["classification"]["n_samples"] == 1
+    assert result["audit_status_counts"]["malformed_json"] == result["fallback_count"] == 4
+    assert result["uncached_usage"]["input_tokens"] == 44
+    folder = tmp_path / "outputs/tables/phase04"
+    assert json.loads((folder / "audit_summary.json").read_text(encoding="utf8")) == result
+    rec = json.loads((folder / "decisions.jsonl").read_text(encoding="utf8"))
+    assert rec["trend_class"] == "SIDEWAYS" and rec["realized_at"] > rec["as_of"]

@@ -130,3 +130,10 @@ Keep postedDate as a candidate only until timezone, disclosure evidence, revisio
   2. Quarantine all date-only `00:00:00+07:00` HOSE disclosures (`16`) into `rejected_disclosures.parquet` and all covered-warrant derivative rows (`145`) into `rejected_news.parquet` (zero silent deletion).
   3. Update verified OHLCV `adjustment_basis` metadata to `total_return_back_adjusted_verified_kbs_vci_yf` after 3-source empirical proof (`13/13` cash dividend ex-dates match Yahoo total-return at `2.46 bps` median; `99.59%`/`99.71%` DEC-003 agreement vs VCI) while keeping `DEC-003` and all numerical prices untouched.
   4. Freeze `train` (`2020–2024`) and `validation` (`2025`) as `dataset_release_v2.json` with SHA-256 checksums; keep `test` (`2026`) strictly locked (`DEC-009`) until PI sign-off on `DEC-005`, `DEC-009`, and `DEC-010`.
+
+### DEC-013 — Selective software integration, 2026-12-24
+
+- **Status** — Implemented under the user's merge request. Research approvals are unchanged.
+- Adapted the extraction, audit and scoring patterns from [546e462](https://github.com/NamDucDoan121106/vn-banking-llm-agents/tree/546e462ca6e9521d52c22e2b5153373ab851ee3c) into the root package. The isolated snapshot at `01ac50a` stays intact. A direct merge would split imports between independent package roots.
+- Keep one evidence item per prompt and use independent requests for parallelism. Retain the current signal schema, content-addressed cache keys and role-level failure statuses. Evaluate only mature DEC-003 labels. The paired comparison utility defines no models, trading assumptions or ablation roster.
+- DEC-005, DEC-009 and DEC-010 remain pending. The [integration guide](docs/04_selective_integration.md) records the upstream paths and exclusions.

@@ -220,6 +220,7 @@ class MultiAgentPipeline:
         total_out = coord_call["output_tokens"] + sum(specialists[r]["output_tokens"] for r in SPECIALIST_AGENTS)
         total_lat = coord_call["latency_s"] + sum(specialists[r]["latency_s"] for r in SPECIALIST_AGENTS)
         cache_hits = int(coord_call["cache_hit"]) + sum(int(specialists[r]["cache_hit"]) for r in SPECIALIST_AGENTS)
+        fresh_calls = [call for call in [*specialists.values(), coord_call] if not call["cache_hit"]]
 
         decision_record = {
             "ticker": ticker,
@@ -240,6 +241,10 @@ class MultiAgentPipeline:
             "total_input_tokens": total_in,
             "total_output_tokens": total_out,
             "total_latency_s": round(total_lat, 4),
+            "uncached_usage": {
+                field: sum(call[field] for call in fresh_calls)
+                for field in ("input_tokens", "output_tokens", "latency_s")
+            },
             "cache_hits": cache_hits,
             "total_calls": 4,
         }

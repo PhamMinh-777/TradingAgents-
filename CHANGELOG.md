@@ -4,6 +4,13 @@ All notable governance, configuration, data pipeline, and codebase changes to th
 
 ---
 
+## 2026-12-24 | Selective integration from vn-banking-llm-agents 546e462
+
+- Added bounded local extraction, resumable response checkpoints and transport retries with isolated evidence per article.
+- Added validation Accuracy, macro/weighted/per-class F1, confusion matrix, per-role failure counts, uncached resource accounting and a checksum-verified offline replay CLI.
+- Added matched-sample comparison, contextual issuance recognition and regression tests. Preserved existing prompt, cache identity, target definition and validation-only execution.
+- Documented provenance and limitations in [the integration guide](docs/04_selective_integration.md).
+
 ## 2026-12-15 | Phase 01
 - Accepted DEC-001 and synchronized the brief and research configuration. Source approval tracked separately in DEC-008.
 - Added the nine-paper review, point-in-time contracts and offline vnstock 6.0.4 compatibility audit for five root modules.
