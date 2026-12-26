@@ -133,6 +133,8 @@ Keep postedDate as a candidate only until timezone, disclosure evidence, revisio
 
 ### DEC-013 — Selective software integration, 2026-12-24
 
+- Phase 04 transport update uses Ollama NDJSON and requires a terminal completion record before caching. Preserve existing generation parameters and cache keys. No experimental settings changed.
+
 - **Status** — Implemented under the user's merge request. Research approvals are unchanged.
 - Adapted the extraction, audit and scoring patterns from [546e462](https://github.com/NamDucDoan121106/vn-banking-llm-agents/tree/546e462ca6e9521d52c22e2b5153373ab851ee3c) into the root package. The isolated snapshot at `01ac50a` stays intact. A direct merge would split imports between independent package roots.
 - Keep one evidence item per prompt and use independent requests for parallelism. Retain the current signal schema, content-addressed cache keys and role-level failure statuses. Evaluate only mature DEC-003 labels. The paired comparison utility defines no models, trading assumptions or ablation roster.

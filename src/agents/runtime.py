@@ -15,6 +15,37 @@ from src.utils.paths import ROOT_DIR
 OLLAMA_HOST = "http://127.0.0.1:11434"
 
 
+def _stream_generate(session, host, payload, *, role, read_timeout_s, progress):
+    """Reassemble Ollama NDJSON without publishing partial replies to the cache."""
+    parts = []
+    start = time.monotonic()
+    if progress:
+        print(f"[{role}] Đang chờ Ollama trả dữ liệu…", flush=True)
+    try:
+        with session.post(host + "/api/generate", json={**payload, "stream": True},
+                          stream=True, timeout=(10, read_timeout_s)) as response:
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if not line:
+                    continue
+                chunk = json.loads(line)
+                if chunk.get("error"):
+                    raise RuntimeError(f"Ollama [{role}]: {chunk['error']}")
+                parts.append(chunk.get("response", ""))
+                done = chunk.get("done") is True
+                if progress and (len(parts) == 1 or len(parts) % 64 == 0 or done):
+                    elapsed = time.monotonic() - start
+                    print(f"[{role}] {len(parts)} phần phản hồi · {elapsed:.1f}s", flush=True)
+                if done:
+                    return {**chunk, "response": "".join(parts)}
+    except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError) as exc:
+        raise RuntimeError(
+            f"Ollama [{role}] mất kết nối hoặc quá thời gian chờ sau {len(parts)} phần. "
+            "Kiểm tra !ollama ps và !tail -n 30 /tmp/ollama.log rồi chạy lại ô đang thử."
+        ) from exc
+    raise RuntimeError(f"Ollama [{role}] kết thúc trước khi gửi done=true")
+
+
 class LocalAgentLLM:
     """
     Deterministic (temperature=0.0, seed=42) disk-cached Ollama caller for Multi-Agent roles.
@@ -29,6 +60,8 @@ class LocalAgentLLM:
         host: str = OLLAMA_HOST,
         llm_callable: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         strict_runtime_version: bool = True,
+        read_timeout_s: int = 600,
+        progress: bool = False,
     ) -> None:
         self.cfg = cfg or load_research_config()
         llm = self.cfg["llm"]
@@ -40,6 +73,10 @@ class LocalAgentLLM:
         self.host = host
         self._llm_callable = llm_callable
         self.strict_runtime_version = strict_runtime_version
+        if read_timeout_s <= 0:
+            raise ValueError("read_timeout_s must be positive")
+        self.read_timeout_s = read_timeout_s
+        self.progress = progress
         self._verified_server = False
         self._actual_runtime_version = llm["runtime_version"]
 
@@ -114,16 +151,18 @@ class LocalAgentLLM:
         if self._llm_callable is not None:
             reply = self._llm_callable(identity)
         else:
-            session = requests.Session()
-            session.trust_env = False
-            self._verify_server(session, model)
-            resp = session.post(self.host + "/api/generate", json=request_payload, timeout=240)
-            resp.raise_for_status()
-            reply = resp.json()
+            # Transport is independent of generation options. Preserve historical cache keys.
+            with requests.Session() as session:
+                session.trust_env = False
+                self._verify_server(session, model)
+                reply = _stream_generate(session, self.host, request_payload, role=role,
+                                         read_timeout_s=self.read_timeout_s, progress=self.progress)
         latency_s = time.monotonic() - start
 
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         record = {"identity": identity, "latency_s": latency_s, "response": reply}
+        if self._llm_callable is None:
+            record["transport"] = "ollama_ndjson"
         tmp = cache_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
         tmp.replace(cache_file)

@@ -4,6 +4,10 @@ All notable governance, configuration, data pipeline, and codebase changes to th
 
 ---
 
+## 2026-12-24 | Ollama timeout recovery
+
+- Stream Phase 04 responses with a 600-second idle read timeout and preserve completed cache entries. The Colab package now defaults to a single-role prompt check.
+
 ## 2026-12-24 | Selective integration from vn-banking-llm-agents 546e462
 
 - Added bounded local extraction, resumable response checkpoints and transport retries with isolated evidence per article.

@@ -5,6 +5,8 @@
 
 ## 2026-12-24 | Selective integration and validation replay
 
+- Ollama transport update passed 99 offline tests including interrupted streams. GPU execution on Colab remains unverified.
+
 - Integrated independent local extraction workers, per-request recovery, role-level audit, three-class scoring and paired validation comparisons. [Integration guide](docs/04_selective_integration.md).
 - Verified 93 offline tests. Replayed the 28 saved January 2025 decisions against the two checksum-verified validation inputs. Accuracy was 6/28, macro F1 0.205683 and weighted F1 0.207757. There were 18 invalid schemas among 112 recorded calls, 8 fundamental and 10 news/disclosure. These are historical prototype diagnostics only. The archived prompt version was not verified.
 - No new inference, dataset promotion, official ablation or held-out evaluation. Phase completion and approval gates are unchanged.
