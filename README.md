@@ -6,6 +6,22 @@ Official research repository for the Student Scientific Research Project (*Nghi�
 
 ---
 
+## Chạy ứng dụng hợp nhất
+
+Mở PowerShell ở thư mục gốc. Chọn **một** lệnh để chạy web trên cổng 8501.
+
+```powershell
+# Docker Desktop
+.\scripts\run_advisor_web.ps1 -Docker -OpenBrowser
+
+# Hoặc dùng môi trường Python hiện có
+.\scripts\run_advisor_web.ps1 -OpenBrowser
+```
+
+Mở [giao diện nghiên cứu](http://127.0.0.1:8501). Tab **Kiểm định mô hình** chấm lại từng nhật ký Phase 04. Chọn bản lưu để xem lần chạy trước. Các thẻ điểm luôn tính trên toàn bộ nhật ký đã chọn. Bộ lọc mã chỉ thay đổi bảng chi tiết. Tab **Mô phỏng M6 / M7** hiển thị kết quả theo quy tắc tại phiên cuối của validation. Hai tab dùng chung bộ dữ liệu, nhưng không dùng chung kết quả dự đoán.
+
+Web cần các bảng train và validation của bản phát hành v2 trên máy. Dữ liệu không nằm trong bản checkout hiện tại. Lịch sử Git nguồn vẫn có các tệp cũ. Xem [cấu trúc, cách cài và giới hạn](PROJECT_LAYOUT.md). Chạy `docker compose --env-file config/compose.env down` để dừng Docker hoặc nhấn Ctrl+C trong terminal Python.
+
 ## 1. Project Scope & Invariant Research Principles
 
 Strictly governed by `materials/BM/BM02.docx` (Form `TT/P.QLPTKHCN/13/BM02`):

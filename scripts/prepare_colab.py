@@ -17,14 +17,14 @@ def main():
     os.chdir(Path(__file__).resolve().parents[1])
     if git("branch", "--show-current") != b"main":
         raise SystemExit("Run on main")
-    paths = ["src", "scripts", "prompts", "configs", "config", "tests", "pytest.ini",
+    paths = ["src", "scripts", "prompts", "configs", "config/config.yaml", "config/financial_report_sources.yaml", "tests", "pytest.ini", "requirements.txt", "requirements-web.txt", "extension",
              "notebooks/04_github_colab.ipynb", "AGENTS.md", "DECISIONS.md"]
     head = git("rev-parse", "HEAD").decode()
     rows = git("ls-tree", "-r", head, "--", *paths).splitlines()
     for row in rows:
         meta, name = row.decode().split("\t", 1)
         if not meta.startswith("100644 blob ") or not name.endswith(
-            (".py", ".yaml", ".html", ".gitkeep", ".ini", ".ipynb", ".md")
+            (".py", ".yaml", ".html", ".gitkeep", ".ini", ".ipynb", ".md", ".css", ".js", ".txt", ".ps1", ".png", ".json")
         ):
             raise SystemExit(f"Review unexpected file: {name}")
         print(name)

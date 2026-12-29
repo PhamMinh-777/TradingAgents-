@@ -3,6 +3,12 @@
 > **Current Active Phase**: **December Milestone (`12/2026` — 50%) Completed**. Phases 00–04 completed on `train` + `validation` (`test` 2026 remains strictly locked per `DEC-009`), with Phase 05 end-to-end integration verified on real January 2025 validation traces (`28` decisions). Ready for full-year 2025 validation expansion and Phase 06 preparation upon human review.
 > **Last Updated**: 2026-12-29
 
+## 2026-12-29 | Unified application
+
+- One root package now serves the verified train/validation release and the archived Phase 04 decision logs. The simulation tab runs the M6 and M7 rule-based components without importing external model state. No test split evaluation.
+- The combined suite passed 200 tests. The P0 study needs held-out results and the optional upstream fallback needs separate Parquet inputs. Both tests were skipped. The market-upgrade keyword scan reports PARTIAL as documented in DEC-014.
+- See [project layout](PROJECT_LAYOUT.md) for Windows and Docker instructions. The current log and its timestamped backup are separate runs, not a pooled validation sample.
+
 ## 2026-12-29 | Upstream software merge
 
 - Updated the isolated reference tree to `a13aa03`. All 99 root tests and 17 selected offline upstream tests passed. The latter cover events, labels and splits, technical features and news extraction.

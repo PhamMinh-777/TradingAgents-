@@ -4,6 +4,11 @@ All notable governance, configuration, data pipeline, and codebase changes to th
 
 ---
 
+## 2026-12-29 | Unified research application
+
+- Moved the upstream implementation, extension, prompts and tests into the root tree. Added a read-only data adapter and Phase 04 replay tab, shared configuration, a Windows launcher and Docker Compose.
+- Preserved the original Phase 04 workflow and kept the experimental M6 and M7 snapshots separate from scored predictions.
+
 ## 2026-12-29 | Upstream software merge
 
 - Synced `vn_banking_agents/` from `01ac50a` to `a13aa03`, including upstream script removals and the new web and extension sources. Retained the local Stage 3 directory name and excluded datasets and generated reports.

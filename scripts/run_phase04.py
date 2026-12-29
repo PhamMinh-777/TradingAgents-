@@ -9,9 +9,19 @@ from typing import Any
 import pandas as pd
 
 from src.agents.orchestrator import MultiAgentPipeline
+from src.agents.runtime import LocalAgentLLM
 from src.data.phase02 import ZONE, eligible
 from src.eventstudy.market import priors as event_study_priors, study as event_study_run
 from src.features.pipeline import fit_scaler, targets, technical
+from src.llm.model_selector import (
+    apply_model_override,
+    inspect_ollama_server,
+    is_interactive_terminal,
+    normalize_ollama_url,
+    phase04_run_name_for_model,
+    prompt_select_model,
+    validate_model_name,
+)
 from src.regime.causal import Detector
 from src.reporting.validation import summarize_validation
 from src.utils.config import load_research_config
@@ -80,8 +90,25 @@ def run_phase04(
     tickers: list[str] | None = None,
     export_phase05: bool = True,
     quiet: bool = False,
+    model: str | None = None,
+    ollama_url: str | None = None,
+    output_dir: Path | None = None,
+    cache_dir: Path | None = None,
 ) -> dict[str, Any]:
     cfg = load_research_config()
+    default_model = str(cfg["llm"]["roles"]["agent"])
+    active_host = normalize_ollama_url(ollama_url)
+    selected_model = validate_model_name(model) if model else default_model
+    is_default_model = selected_model == default_model
+    server_info = inspect_ollama_server(active_host)
+    if not is_default_model:
+        cfg = apply_model_override(
+            cfg,
+            selected_model,
+            digest=server_info["digests"].get(selected_model),
+            runtime_version=server_info["version"] or cfg["llm"]["runtime_version"],
+        )
+    run_folder_name = phase04_run_name_for_model(selected_model, default_model)
     base = root / cfg["data"]["processed_dir"]
     all_tickers = cfg["tickers"]["state_owned"] + cfg["tickers"]["private"]
     selected_tickers = tickers or all_tickers
@@ -161,7 +188,13 @@ def run_phase04(
     if not decision_dates:
         raise ValueError("No validation decision sessions matched the requested date range")
 
-    pipeline = MultiAgentPipeline(cfg=cfg, prompts_root=root)
+    llm_runtime = LocalAgentLLM(
+        cfg=cfg,
+        cache_dir=cache_dir,
+        host=active_host,
+        strict_runtime_version=is_default_model,
+    )
+    pipeline = MultiAgentPipeline(llm=llm_runtime, cfg=cfg, prompts_root=root)
     decisions: list[dict[str, Any]] = []
     all_votes: list[dict[str, Any]] = []
 
@@ -194,6 +227,7 @@ def run_phase04(
                 regime_context=reg_summary,
                 event_priors=ev_priors_compact,
             )
+            rec["model_name"] = selected_model
             decisions.append(rec)
             all_votes.extend(votes)
             done += 1
@@ -211,7 +245,7 @@ def run_phase04(
     val_targets = targets(bars_val, sess_val, as_of=val_end_cutoff)
     decisions, diagnostics = summarize_validation(decisions, val_targets, as_of=val_end_cutoff)
 
-    out_dir = root / "outputs" / "tables" / "phase04"
+    out_dir = Path(output_dir) if output_dir is not None else (root / "outputs" / "tables" / run_folder_name)
     out_dir.mkdir(parents=True, exist_ok=True)
     with (out_dir / "decisions.jsonl").open("w", encoding="utf-8") as f:
         for rec in decisions:
@@ -246,6 +280,11 @@ def run_phase04(
     # Audit & diagnostic summary
     summary = {
         **diagnostics,
+        "run_name": out_dir.name,
+        "model_name": selected_model,
+        "model_digest": cfg["llm"]["model_digest"],
+        "runtime_version": cfg["llm"]["runtime_version"],
+        "ollama_url": active_host,
         "start_decision_at": decision_dates[0].isoformat(),
         "end_decision_at": decision_dates[-1].isoformat(),
         "decision_sessions": len(decision_dates),
@@ -289,9 +328,20 @@ if __name__ == "__main__":
     parser.add_argument("--step-sessions", type=int, help="Decision cadence in trading sessions")
     parser.add_argument("--limit-dates", type=int, default=None, help="Limit number of decision dates (0/None = all)")
     parser.add_argument("--tickers", nargs="*", default=None, help="Optional subset of approved HOSE tickers")
+    parser.add_argument("--model", default=None, help="Ollama model name (e.g. qwen2.5:14b, qwen3:4b, qwen2.5:3b)")
+    parser.add_argument("--pick-model", action="store_true", help="Open interactive model selector before running")
+    parser.add_argument("--ollama-url", default=None, help="Ollama server URL (local or Colab tunnel URL)")
+    parser.add_argument("--output-dir", type=Path, default=None, help="Optional output directory override")
     parser.add_argument("--no-export-phase05", action="store_true", help="Do not export votes/calendar/risk parquets")
     parser.add_argument("--quiet", action="store_true", help="Reduce per-decision logging")
     args = parser.parse_args()
+    chosen_model = args.model
+    chosen_url = args.ollama_url
+    if args.pick_model or (chosen_model is None and is_interactive_terminal()):
+        default_m = load_research_config()["llm"]["roles"]["agent"]
+        picked = prompt_select_model(default_model=default_m, host=chosen_url)
+        chosen_model = picked["model"]
+        chosen_url = picked["ollama_url"]
     run_phase04(
         start_date=args.start,
         end_date=args.end,
@@ -300,4 +350,7 @@ if __name__ == "__main__":
         tickers=args.tickers if args.tickers else None,
         export_phase05=not args.no_export_phase05,
         quiet=args.quiet,
+        model=chosen_model,
+        ollama_url=chosen_url,
+        output_dir=args.output_dir,
     )

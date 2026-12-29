@@ -2,6 +2,8 @@
 
 Ngày 24/12/2026, dự án ghép các chức năng phù hợp từ [bản 546e462 của Nam](https://github.com/NamDucDoan121106/vn-banking-llm-agents/tree/546e462ca6e9521d52c22e2b5153373ab851ee3c) vào mã gốc tại `310bafb`. Bản lưu `vn_banking_agents/` khi đó ở mốc `01ac50a`. Ngày 29/12/2026, bản lưu được [đồng bộ riêng lên a13aa03](../PROJECT_LAYOUT.md). Mã gốc giữ nguyên các chức năng bên dưới. Không cần thêm đường dẫn của bản lưu vào `PYTHONPATH`.
 
+Bản lưu sau đó được hợp nhất vào thư mục gốc. Xem [cấu trúc hiện hành](../PROJECT_LAYOUT.md).
+
 ## Phạm vi
 
 | Nguồn bên Nam | Mã tích hợp | Quyết định |

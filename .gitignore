@@ -119,3 +119,8 @@ $RECYCLE.BIN/
 ._*
 .Spotlight-V100
 .Trashes
+
+/data/research/
+/data/live/
+/outputs/*/
+!/outputs/*/.gitkeep
