@@ -363,6 +363,9 @@ def verify_rights_adjustment(df: pd.DataFrame, ticker: str) -> pd.DataFrame:
     """Unknown adjustment history must remain null."""
     df = df.copy()
     if "Adj Close" not in df:
+        for col in df.columns:
+            if str(col).strip().lower().replace("_", " ") in {"adjclose", "adj close", "adjusted close"}:
+                return df.rename(columns={col: "Adj Close"})
         df["Adj Close"] = float("nan")
     return df
 

@@ -149,3 +149,23 @@ def test_fetch_ohlcv_chunk_cache(tmp_path):
         loaded = fetch_ohlcv_chunk("VCB", "2023-01-01", "2023-12-31", source="kbs")
         assert len(loaded) == 1
         assert loaded["close"].iloc[0] == 51.0
+
+
+def test_verify_rights_adjustment_does_not_fabricate_adjusted_prices():
+    """Không được tự coi Close là Adj Close khi chưa xác minh."""
+    df = pd.DataFrame({
+        "Close": [50.0, 51.0, 52.0]
+    })
+    df_adj = verify_rights_adjustment(df, "VCB")
+    assert "Adj Close" in df_adj.columns
+    assert df_adj["Adj Close"].isna().all()
+
+
+def test_verify_rights_adjustment_preserves_source_adjclose_alias():
+    """Chuẩn hóa alias AdjClose nhưng không tự tính lại giá."""
+    df = pd.DataFrame({
+        "Close": [50.0, 51.0, 52.0],
+        "AdjClose": [49.5, 50.5, 51.5],
+    })
+    df_adj = verify_rights_adjustment(df, "VCB")
+    assert df_adj["Adj Close"].tolist() == [49.5, 50.5, 51.5]

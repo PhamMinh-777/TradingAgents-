@@ -6,11 +6,11 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 import yaml
 
-from src.utils.paths import CONFIG_PATH, RESEARCH_CONFIG_PATH
+from src.utils.paths import RESEARCH_CONFIG_PATH
 
 
 def load_config(config_path: Optional[Path] = None) -> Dict[str, Any]:
-    """Tải cấu hình runtime từ config/config.yaml (tương thích ngược).
+    """Mặc định dùng cấu hình nghiên cứu cho cả CLI, tác tử và web.
 
     Args:
         config_path: Đường dẫn tùy chọn tới file cấu hình.
@@ -18,7 +18,7 @@ def load_config(config_path: Optional[Path] = None) -> Dict[str, Any]:
     Returns:
         Dict chứa toàn bộ cấu hình.
     """
-    path = Path(config_path) if config_path else CONFIG_PATH
+    path = Path(config_path) if config_path else RESEARCH_CONFIG_PATH
     if not path.exists():
         raise FileNotFoundError(f"Không tìm thấy file cấu hình tại: {path}")
 

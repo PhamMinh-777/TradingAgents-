@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 from src.utils.assert_no_future import assert_no_future
 from src.utils.config import load_config, load_research_config
 from src.utils.logger import setup_logger
-from src.utils.paths import FIGURES_DIR, PROCESSED_DATA_DIR, RAW_DATA_DIR, TABLES_DIR
+from src.utils.paths import FIGURES_DIR, PROCESSED_DATA_DIR, RAW_DATA_DIR, TABLES_DIR, RESEARCH_DATA_DIR, QUALITY_DIR
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -642,3 +642,164 @@ def merge_and_stage_news_frames(
     valid_df["tickers"] = valid_df["ticker_candidates"]
     valid_df["cluster_id"] = valid_df["article_id"]
     return stage(valid_df, directory, "news", "published_at", as_of=end)
+
+
+def parse_dotnet_epoch_ms(raw_date: Any) -> Optional[pd.Timestamp]:
+    """Chuyển chuỗi dạng '/Date(1796731620000)/' sang pd.Timestamp múi giờ Asia/Ho_Chi_Minh."""
+    if not raw_date:
+        return None
+    m = re.search(r"(-?\d+)", str(raw_date))
+    if not m:
+        return None
+    try:
+        ms = int(m.group(1))
+        return pd.to_datetime(ms, unit="ms", utc=True).tz_convert("Asia/Ho_Chi_Minh")
+    except Exception:
+        return None
+
+
+class CafeFSymbolNewsClient:
+    """Thu thập tin tức & thông báo doanh nghiệp theo mã cổ phiếu từ CafeF AJAX JSON."""
+
+    ENDPOINT = "https://cafef.vn/du-lieu/Ajax/PageNew/News.ashx"
+
+    def __init__(self, rate_limit_delay: float = 0.4, timeout: float = 15.0):
+        self.rate_limit_delay = rate_limit_delay
+        self.timeout = timeout
+        self.headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            )
+        }
+
+    def fetch_page(self, ticker: str, page_index: int = 1, page_size: int = 30) -> List[Dict[str, Any]]:
+        """Tải một trang JSON tin tức của mã `ticker`."""
+        import time
+
+        if self.rate_limit_delay > 0:
+            time.sleep(self.rate_limit_delay)
+
+        params = {
+            "Symbol": ticker,
+            "NewsType": 0,
+            "PageIndex": page_index,
+            "PageSize": page_size,
+        }
+        res = requests.get(self.ENDPOINT, params=params, headers=self.headers, timeout=self.timeout)
+        res.raise_for_status()
+        payload = res.json()
+        items = payload.get("Data") or []
+
+        parsed: List[Dict[str, Any]] = []
+        crawled_at = pd.Timestamp.now(tz="Asia/Ho_Chi_Minh")
+        for item in items:
+            link = str(item.get("LinkDetail") or "").strip()
+            if not link:
+                continue
+            url = f"https://cafef.vn{link}" if link.startswith("/") else link
+            title = clean_text(str(item.get("Title") or ""))
+            lead = clean_text(str(item.get("SubTitle") or ""))
+            pub_dt = parse_dotnet_epoch_ms(item.get("DeployDate"))
+            parsed.append({
+                "article_id": generate_article_id(url),
+                "url": url,
+                "source": "cafef_symbol_ajax",
+                "source_symbol": ticker,
+                "title": title,
+                "lead": lead,
+                # Giữ body fallback = title khi bản tin công bố ngắn không có sapo
+                "body": lead if len(lead) >= 20 else title,
+                "published_at": pub_dt,
+                "crawled_at": crawled_at,
+            })
+        return parsed
+
+    def fetch_ticker_history(
+        self,
+        ticker: str,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        max_pages: int = 120,
+    ) -> List[Dict[str, Any]]:
+        """Phân trang lùi thời gian để thu thập tin tức của `ticker` trong [start_date, end_date]."""
+        dates = load_research_config()["dates"]["splits"]
+        start_date = start_date or dates["train"]["start"]
+        end_date = end_date or dates["validation"]["end"]
+        if pd.Timestamp(end_date) >= pd.Timestamp(dates["test"]["start"]):
+            raise ValueError("Test remains locked.")
+        start_ts = pd.Timestamp(f"{start_date} 00:00:00", tz="Asia/Ho_Chi_Minh")
+        end_ts = pd.Timestamp(f"{end_date} 23:59:59", tz="Asia/Ho_Chi_Minh")
+
+        collected: List[Dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            try:
+                page_items = self.fetch_page(ticker, page_index=page, page_size=30)
+            except Exception as exc:
+                logger.warning(f"[{ticker}] Lỗi tải trang {page}: {exc}")
+                break
+
+            if not page_items:
+                break
+
+            valid_dates = [it["published_at"] for it in page_items if it["published_at"] is not None]
+            for it in page_items:
+                pub = it["published_at"]
+                if pub is None or (start_ts <= pub <= end_ts):
+                    collected.append(it)
+
+            if valid_dates and min(valid_dates) < start_ts:
+                break
+
+        logger.info(f"[{ticker}] Đã thu thập {len(collected)} bản tin thô từ CafeF")
+        return collected
+
+
+def collect_historical_bank_news(
+    tickers: Optional[List[str]] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    max_pages_per_ticker: int = 120,
+    output_path: Optional[Path] = None,
+    rejected_path: Optional[Path] = None,
+    coverage_csv: Optional[Path] = None,
+    coverage_png: Optional[Path] = None,
+    client: Optional[CafeFSymbolNewsClient] = None,
+) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Thu thập, làm sạch, khử trùng lặp tin tức thực tế cho 7 ngân hàng vào data/research/."""
+    cfg = load_config()
+    tickers_list = tickers or (cfg["tickers"]["state_owned"] + cfg["tickers"]["private"])
+    s_date = start_date or cfg["dates"]["start_date"]
+    e_date = end_date or load_research_config()["dates"]["splits"]["validation"]["end"]
+
+    fetcher = client or CafeFSymbolNewsClient()
+    raw_all: List[Dict[str, Any]] = []
+    for t in tickers_list:
+        raw_all.extend(
+            fetcher.fetch_ticker_history(
+                t,
+                start_date=s_date,
+                end_date=e_date,
+                max_pages=max_pages_per_ticker,
+            )
+        )
+
+    valid_df, rej_df = clean_and_deduplicate_news(raw_all)
+    if not valid_df.empty:
+        valid_df = valid_df.sort_values("published_at").reset_index(drop=True)
+
+    out_valid = Path(output_path) if output_path else RESEARCH_DATA_DIR / "news_clean.parquet"
+    out_rej = Path(rejected_path) if rejected_path else RESEARCH_DATA_DIR / "news_rejected.parquet"
+    out_cov_csv = Path(coverage_csv) if coverage_csv else QUALITY_DIR / "news_research_coverage.csv"
+    out_cov_png = Path(coverage_png) if coverage_png else FIGURES_DIR / "news_research_coverage_heatmap.png"
+
+    out_valid.parent.mkdir(parents=True, exist_ok=True)
+    valid_df.to_parquet(out_valid, index=False)
+    rej_df.to_parquet(out_rej, index=False)
+
+    cov_matrix = generate_coverage_report(valid_df, tickers_list, out_cov_csv, out_cov_png)
+    logger.info(
+        f"Lưu kho tin tức nghiên cứu hoàn tất: {len(valid_df)} bài hợp lệ tại {out_valid}, "
+        f"{len(rej_df)} bài bị loại tại {out_rej}"
+    )
+    return valid_df, rej_df, cov_matrix

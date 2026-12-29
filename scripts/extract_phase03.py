@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -11,11 +12,19 @@ from pydantic import ValidationError
 
 from src.data.phase02 import eligible, window
 from src.llm.extraction_batch import checkpoint_requests
+from src.llm.model_selector import (
+    apply_model_override,
+    inspect_ollama_server,
+    is_interactive_terminal,
+    normalize_ollama_url,
+    prompt_select_model,
+    validate_model_name,
+)
 from src.llm.schemas import Signal
 from src.utils.config import load_research_config
 from src.utils.paths import ROOT_DIR
 
-HOST = "http://127.0.0.1:11434"
+HOST = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 
 
 def validate(raw, text):
@@ -41,8 +50,32 @@ def estimate(requests_list, out_tokens, rates=None):
                 pause=cost > load_research_config()["budget"]["single_batch_human_approval_threshold_vnd"])
 
 
-def run(path, *, as_of, candidates=False, limit=3, execute=False, output=None, quiet=False, workers=1):
+def run(
+    path,
+    *,
+    as_of,
+    candidates=False,
+    limit=3,
+    execute=False,
+    output=None,
+    quiet=False,
+    workers=1,
+    model=None,
+    ollama_url=None,
+):
     cfg = load_research_config()
+    default_model = str(cfg["llm"]["roles"]["extractor"])
+    active_host = normalize_ollama_url(ollama_url or HOST)
+    selected_model = validate_model_name(model) if model else default_model
+    is_default_model = selected_model == default_model
+    if not is_default_model:
+        server_info = inspect_ollama_server(active_host)
+        cfg = apply_model_override(
+            cfg,
+            selected_model,
+            digest=server_info["digests"].get(selected_model),
+            runtime_version=server_info["version"] or cfg["llm"]["runtime_version"],
+        )
     llm = cfg["llm"]
     _, cutoff = window(as_of)
     if not 1 <= workers <= 4:
@@ -85,18 +118,22 @@ def run(path, *, as_of, candidates=False, limit=3, execute=False, output=None, q
     if misses:
         with requests.Session() as session:
             session.trust_env = False
-            tags = session.get(HOST + "/api/tags", timeout=10).json()["models"]
-            if not any(m["name"] == model and m["digest"] == llm["model_digest"] for m in tags):
-                raise ValueError("Model version mismatch")
-            if session.get(HOST + "/api/version", timeout=10).json()["version"] != llm["runtime_version"]:
-                raise ValueError("Runtime version mismatch")
+            tags = session.get(active_host + "/api/tags", timeout=10).json()["models"]
+            if is_default_model:
+                if not any(m["name"] == model and m["digest"] == llm["model_digest"] for m in tags):
+                    raise ValueError("Model version mismatch")
+                if session.get(active_host + "/api/version", timeout=10).json()["version"] != llm["runtime_version"]:
+                    raise ValueError("Runtime version mismatch")
+            else:
+                if not any(m["name"] == model for m in tags):
+                    raise ValueError(f"Model {model} not found on Ollama server; run `ollama pull {model}`")
     results = []
     retries = set()
     batch_size = 4 * workers
     for index, (row, text, identity, file) in enumerate(jobs):
         if index % batch_size == 0:
             batch = {f: misses[f] for _, _, _, f in jobs[index:index + batch_size] if f in misses}
-            retries.update(checkpoint_requests(batch, host=HOST, workers=workers))
+            retries.update(checkpoint_requests(batch, host=active_host, workers=workers))
         hit = misses.pop(file, None) is None
         record = json.loads(file.read_text(encoding="utf8"))
         if record["identity"] != identity:
@@ -153,7 +190,17 @@ if __name__ == "__main__":
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=1,
                         help="Independent local Ollama requests in parallel (default 1)")
+    parser.add_argument("--model", default=None, help="Ollama model name (e.g. qwen2.5:14b, qwen3:4b, qwen2.5:3b)")
+    parser.add_argument("--pick-model", action="store_true", help="Open interactive model selector before running")
+    parser.add_argument("--ollama-url", default=None, help="Ollama server URL (local or Colab tunnel URL)")
     parser.add_argument("--output", type=Path, default=None, help="Optional stable parquet output path")
     parser.add_argument("--quiet", action="store_true", help="Print progress every 10 rows")
     args = parser.parse_args()
-    run(**vars(args))
+    params = vars(args)
+    pick = params.pop("pick_model")
+    if pick or (params["model"] is None and params["execute"] and is_interactive_terminal()):
+        default_m = load_research_config()["llm"]["roles"]["extractor"]
+        picked = prompt_select_model(default_model=default_m, host=params["ollama_url"])
+        params["model"] = picked["model"]
+        params["ollama_url"] = picked["ollama_url"]
+    run(**params)

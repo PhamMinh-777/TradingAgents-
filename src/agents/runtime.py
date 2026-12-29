@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -12,7 +13,7 @@ import requests
 from src.utils.config import load_research_config
 from src.utils.paths import ROOT_DIR
 
-OLLAMA_HOST = "http://127.0.0.1:11434"
+OLLAMA_HOST = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 
 
 def _stream_generate(session, host, payload, *, role, read_timeout_s, progress):

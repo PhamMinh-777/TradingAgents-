@@ -40,4 +40,10 @@ def test_leakage_audit_test_isolation_and_temporal_pass():
     assert by_name["news_and_disclosures_pit_availability"]["status"] == "PASS"
     assert by_name["news_and_disclosures_pit_availability"]["details"]["total_violations"] == 0
     assert by_name["llm_memory_and_grounding_controls"]["status"] in ("PASS", "PARTIAL")
-    assert by_name["market_upgrade_features_pit"]["status"] == "NOT APPLICABLE"
+    # The merged lexicons contain the phrase "nâng hạng". Keep this visible
+    # for manual review and fail on any additional source matches.
+    upgrade = by_name["market_upgrade_features_pit"]
+    assert upgrade["status"] == "PARTIAL"
+    assert {p.replace("\\", "/") for p in upgrade["details"]["matching_source_files"]} == {
+        "src/agents/specialists.py", "src/live/data_updater.py", "src/live/notification_digest.py",
+    }
