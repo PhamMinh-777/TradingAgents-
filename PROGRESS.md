@@ -1,7 +1,12 @@
 # PROGRESS.md — Research Execution Checklist & Status
 
 > **Current Active Phase**: **December Milestone (`12/2026` — 50%) Completed**. Phases 00–04 completed on `train` + `validation` (`test` 2026 remains strictly locked per `DEC-009`), with Phase 05 end-to-end integration verified on real January 2025 validation traces (`28` decisions). Ready for full-year 2025 validation expansion and Phase 06 preparation upon human review.
-> **Last Updated**: 2026-12-24
+> **Last Updated**: 2026-12-29
+
+## 2026-12-29 | Upstream software merge
+
+- Updated the isolated reference tree to `a13aa03`. All 99 root tests and 17 selected offline upstream tests passed. The latter cover events, labels and splits, technical features and news extraction.
+- Checked syntax for 91 Python, 4 JavaScript and 3 PowerShell files. The full upstream suite requires separate data and was not run. Research phases and approvals are unchanged.
 
 ## 2026-12-24 | Selective integration and validation replay
 

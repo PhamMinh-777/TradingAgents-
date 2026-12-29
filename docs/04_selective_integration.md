@@ -1,6 +1,6 @@
 # Tích hợp có chọn lọc từ vn-banking-llm-agents
 
-Ngày 24/12/2026, dự án ghép các chức năng phù hợp từ [bản 546e462 của Nam](https://github.com/NamDucDoan121106/vn-banking-llm-agents/tree/546e462ca6e9521d52c22e2b5153373ab851ee3c) vào mã gốc tại `310bafb`. Bản lưu `vn_banking_agents/` vẫn ở mốc `01ac50a`. Không cần thêm đường dẫn của bản lưu vào `PYTHONPATH`.
+Ngày 24/12/2026, dự án ghép các chức năng phù hợp từ [bản 546e462 của Nam](https://github.com/NamDucDoan121106/vn-banking-llm-agents/tree/546e462ca6e9521d52c22e2b5153373ab851ee3c) vào mã gốc tại `310bafb`. Bản lưu `vn_banking_agents/` khi đó ở mốc `01ac50a`. Ngày 29/12/2026, bản lưu được [đồng bộ riêng lên a13aa03](../PROJECT_LAYOUT.md). Mã gốc giữ nguyên các chức năng bên dưới. Không cần thêm đường dẫn của bản lưu vào `PYTHONPATH`.
 
 ## Phạm vi
 

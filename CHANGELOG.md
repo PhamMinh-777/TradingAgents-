@@ -4,6 +4,11 @@ All notable governance, configuration, data pipeline, and codebase changes to th
 
 ---
 
+## 2026-12-29 | Upstream software merge
+
+- Synced `vn_banking_agents/` from `01ac50a` to `a13aa03`, including upstream script removals and the new web and extension sources. Retained the local Stage 3 directory name and excluded datasets and generated reports.
+- Kept the root code, configurations, prompts, notebooks and pytest discovery unchanged. See [project layout](PROJECT_LAYOUT.md).
+
 ## 2026-12-24 | Ollama timeout recovery
 
 - Stream Phase 04 responses with a 600-second idle read timeout and preserve completed cache entries. The Colab package now defaults to a single-role prompt check.

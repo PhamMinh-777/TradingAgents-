@@ -1,8 +1,12 @@
 ﻿# Cấu trúc dự án
 
-Thư mục gốc giữ mã nghiên cứu theo BM02. Bộ mã từ [vn-banking-llm-agents](https://github.com/NamDucDoan121106/vn-banking-llm-agents/tree/01ac50a9a584a1c42961faeead2e2c80143e9f0b) nằm trong `vn_banking_agents/`. Mỗi bộ có `src/`, `config/`, `tests/` và môi trường phụ thuộc riêng. Chạy kiểm thử từ đúng thư mục gốc của từng bộ để tránh nhập nhầm module.
+Thư mục gốc giữ mã nghiên cứu theo BM02. Bản tham khảo từ [vn-banking-llm-agents tại a13aa03](https://github.com/NamDucDoan121106/vn-banking-llm-agents/tree/a13aa03138a7ab2c9fd2687506e6a8a77a4ef9d5) nằm trong `vn_banking_agents/`. Mỗi bộ có `src/`, `config/`, `tests/` và môi trường phụ thuộc riêng. Chạy kiểm thử từ đúng thư mục gốc của từng bộ để tránh nhập nhầm module.
 
-## Các thư mục kiểm chứng trong vn_banking_agents
+Web, bot, tiện ích trình duyệt và các thử nghiệm của kho nguồn chỉ được lưu để đối chiếu. Dự án BM02 không tự khởi chạy các thành phần này. Một số kiểm thử của bản tham khảo cần dữ liệu thực của kho nguồn. Không trỏ chúng vào dữ liệu BM02.
+
+## Lịch sử đổi tên thư mục kiểm chứng
+
+Từ lần đồng bộ ngày 29/12/2026, kho nguồn chỉ còn thư mục Stage 3. Bản gộp giữ tên `03_disclosure_register/` và cập nhật các đường dẫn tương ứng. Có thể tra cứu cả năm thư mục trong `5b95b32:vn_banking_agents/` trước khi gộp.
 
 | Tên mới | Tên gốc | Mục đích |
 |---|---|---|

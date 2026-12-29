@@ -139,3 +139,8 @@ Keep postedDate as a candidate only until timezone, disclosure evidence, revisio
 - Adapted the extraction, audit and scoring patterns from [546e462](https://github.com/NamDucDoan121106/vn-banking-llm-agents/tree/546e462ca6e9521d52c22e2b5153373ab851ee3c) into the root package. The isolated snapshot at `01ac50a` stays intact. A direct merge would split imports between independent package roots.
 - Keep one evidence item per prompt and use independent requests for parallelism. Retain the current signal schema, content-addressed cache keys and role-level failure statuses. Evaluate only mature DEC-003 labels. The paired comparison utility defines no models, trading assumptions or ablation roster.
 - DEC-005, DEC-009 and DEC-010 remain pending. The [integration guide](docs/04_selective_integration.md) records the upstream paths and exclusions.
+
+### Repository sync — 2026-12-29
+
+- Merged [upstream main at a13aa03](https://github.com/NamDucDoan121106/vn-banking-llm-agents/tree/a13aa03138a7ab2c9fd2687506e6a8a77a4ef9d5) into the isolated reference tree under the existing repository layout decision. This supersedes the snapshot revision recorded in DEC-013.
+- Retained the local Stage 3 path and ignore rules. The upstream history includes data and reports. The working tree excludes those files. Web, notification, simulation and experimental modules remain separate from the BM02 runtime. No change to model selection, evaluation settings or the held-out lock.
